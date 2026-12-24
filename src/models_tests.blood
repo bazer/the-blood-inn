@@ -1,0 +1,245 @@
+namespace inn
+
+// One fixed task per session. A pending operation keeps its direction across
+// crashes. Child means a surviving Git process still holds the marker lock.
+@derive(Eq, Hash, Copy)
+priv enum Stage { Free, Running, Child, Crashed, Blocked, Lost, Claimed }
+
+@derive(Eq, Hash, Copy)
+priv struct Slot {
+    priv owner: u8 = 0, priv id: u8 = 0, priv stage: Stage = .Free,
+    priv returning: bool = false, priv stale: bool = false,
+}
+
+@derive(Eq, Hash, Copy)
+priv struct Race {
+    priv first: Slot = Slot {}, priv second: Slot = Slot {},
+    priv alice: u8 = 0, priv bob: u8 = 0, // independently persisted room numbers
+    priv allocated: u8 = 0, priv original: u8 = 0,
+    priv foreign_return: bool = false, priv delayed_commit: bool = false,
+}
+
+@derive(Eq, Copy)
+priv enum Fault { None, SkipOwner, SkipId }
+@derive(Copy)
+priv struct RaceModel { priv rooms: u8, priv fault: Fault = .None, priv retry: bool = true }
+
+@derive(Eq, Copy)
+priv enum Move { Book, Return, Finish, Lose, Fail, Crash, Exit, Retry, Age, Refresh, Delayed, Idle }
+
+@derive(Eq, Copy)
+priv struct Turn { priv room: u8, priv op: Move, priv actor: u8 = 0 }
+
+priv fn binding_of(s: Race, who: u8) -> u8 { if who == 1 { s.alice } else { s.bob } }
+
+priv fn advance(m: RaceModel, s: Race, a: Turn) -> Option<Race> {
+    let n = s
+    let r = if a.room == 1 { s.first } else { s.second }
+    match a.op {
+        .Book => {
+            if s.allocated == 2 || binding_of(s, a.actor) != 0 || r.stage != Stage.Free { return .None }
+            if a.room == 2 && s.first.stage == Stage.Free { return .None }
+            n.allocated += 1
+            r = Slot { id: n.allocated, owner: a.actor, stage: .Running }
+            if r.id == 1 { n.original = a.actor }
+            if a.actor == 1 { n.alice = a.room } else { n.bob = a.room }
+        },
+        .Return => {
+            if r.stage != Stage.Claimed { return .None }
+            if a.actor != r.owner && m.fault != Fault.SkipOwner { return .None }
+            n.foreign_return = a.actor != r.owner
+            r.stage = .Running
+            r.returning = true
+        },
+        .Finish | .Lose | .Fail | .Crash => {
+            if r.stage != Stage.Running { return .None }
+            if a.op == Move.Crash { r.stage = .Child }
+            else if a.op == Move.Fail { r.stage = .Blocked }
+            else if r.returning {
+                // Both reply outcomes leave the same durable free state.
+                if r.owner == 1 { n.alice = 0 } else { n.bob = 0 }
+                r = Slot {}
+            } else { r.stage = if a.op == Move.Lose { .Lost } else { .Claimed } }
+        },
+        .Exit => {
+            if r.stage != Stage.Child { return .None }
+            r.stage = .Crashed
+        },
+        .Retry => {
+            if a.actor != r.owner { return .None }
+            if r.stage == Stage.Lost { r.stage = .Claimed }
+            else if r.stage is .Crashed | .Blocked { r.stage = .Running }
+            else { return .None }
+        },
+        .Age | .Refresh => {
+            if r.stage == Stage.Free || r.stale == (a.op == Move.Age) { return .None }
+            r.stale = !r.stale
+        },
+        .Delayed => {
+            // Duplicate claim result for reservation 1. Same room, owner,
+            // task, operation and synthetic token even after rebooking.
+            if a.room != 1 || r.stage != Stage.Running || r.returning || r.owner != s.original { return .None }
+            // Only inject a duplicate after a different lease has started.
+            if r.id < 2 { return .None }
+            if m.fault != Fault.SkipId && r.id != 1 { return .None }
+            r.stage = .Claimed
+            n.delayed_commit = true
+        },
+        .Idle => {},
+    }
+    if a.room == 1 { n.first = r } else { n.second = r }
+    .Some(n)
+}
+
+priv fn consistent(s: Race, r: Slot, number: u8) -> bool {
+    if (r.owner == 0) != (r.stage == Stage.Free) { return false }
+    (s.alice == number) == (r.owner == 1) && (s.bob == number) == (r.owner == 2)
+}
+
+impl verify.Model<Race, Turn> for RaceModel {
+    fn init(_m: Self, mut out: Vec<Race>) { out.push(Race {}) }
+    fn actions(m: Self, s: Race, mut out: Vec<Turn>) {
+        out.push(Turn { room: 1, op: .Idle })
+        for room: u8 in 1..(m.rooms + 1) {
+            for op in [Move.Book, Move.Return, Move.Retry] {
+                for actor: u8 in 1..3 {
+                    let a = Turn { room, op, actor }
+                    if advance(m, s, a) is .Some(_) { out.push(a) }
+                }
+            }
+            for op in [Move.Finish, Move.Lose, Move.Fail, Move.Crash, Move.Exit, Move.Age, Move.Refresh, Move.Delayed] {
+                let a = Turn { room, op }
+                if advance(m, s, a) is .Some(_) { out.push(a) }
+            }
+        }
+    }
+    fn step(m: Self, s: Race, a: Turn) -> Option<Race> { advance(m, s, a) }
+    fn check(_m: Self, s: Race, mut broken: Vec<verify.FailureId>) {
+        if !consistent(s, s.first, 1) || !consistent(s, s.second, 2) {
+            broken.push(verify.FailureId.invariant("ownership", verify.FailureKind.Custom("binding disagreement")))
+        }
+        if s.foreign_return { broken.push(verify.FailureId.invariant("return", verify.FailureKind.Custom("foreign"))) }
+        if s.delayed_commit { broken.push(verify.FailureId.invariant("commit", verify.FailureKind.Custom("obsolete"))) }
+    }
+}
+
+@derive(Eq, Copy)
+priv enum Goal { Settled }
+
+impl verify.Temporal<Race, Turn, Goal, u8> for RaceModel {
+    fn holds(_m: Self, _p: Goal, s: Race) -> bool {
+        (s.first.stage is .Free | .Claimed) && (s.second.stage is .Free | .Claimed)
+    }
+    fn law(_m: Self, a: Turn) -> Option<u8> {
+        match a.op {
+            .Retry => .Some(a.room),
+            .Exit => .Some(a.room + 2),
+            .Finish => .Some(a.room + 4),
+            _ => .None,
+        }
+    }
+    fn law_bit(_m: Self, law: u8) -> u8 { law }
+    fn properties(m: Self, mut props: Vec<verify.Property<Goal>>, mut fair: Vec<verify.Fairness<u8>>) {
+        props.push(.AlwaysEventually { pred: .Settled })
+        for room: u8 in 1..(m.rooms + 1) {
+            if m.retry { fair.push(.Weak { law: room }) }
+            fair.push(.Weak { law: room + 2 })
+            fair.push(.Strong { law: room + 4 })
+        }
+    }
+}
+
+test "RoomRace and TwoRooms exhaust ownership and fair progress" {
+    for rooms: u8 in 1..3 {
+        let spec = verify.spec<RaceModel, Race, Turn>(RaceModel { rooms })
+        let found = spec.try_explore(.{ name: "ownership" })
+        assert found.verdict is verify.Proof.Proved { .. }
+        let count = found.space.states_len()
+        let edges = found.space.generated_edges()
+        if rooms == 1 { assert count == 125 && edges == 443 }
+        else { assert count == 1005 && edges == 5731 }
+        assert spec.try_liveness(found.space, .{ name: "settled" }) is verify.Proof.Proved { .. }
+    }
+}
+
+test "without eventual owner retry a stalled booking persists forever" {
+    let spec = verify.spec<RaceModel, Race, Turn>(RaceModel { rooms: 1, retry: false })
+    let found = spec.try_explore(.{ name: "ownership" })
+    assert found.verdict is verify.Proof.Proved { .. }
+    let live = spec.try_liveness(found.space, .{ name: "no retry" })
+    if live is verify.Proof.Violated { id, witness: verify.Witness.Lasso { stem, cycle, .. }, .. } {
+        assert id.kind == verify.FailureKind.Liveness
+        assert stem.len() > 0 && cycle.len() > 0
+        let model = RaceModel { rooms: 1, retry: false }
+        let state = Race {}
+        for a in stem {
+            let .Some(next) = advance(model, state, a) else { assert false; return }
+            state = next
+        }
+        let entry = state
+        assert entry.first.stage is .Lost | .Crashed | .Blocked
+        for a in cycle {
+            let .Some(next) = advance(model, state, a) else { assert false; return }
+            state = next
+        }
+        assert entry == state
+    } else { assert false }
+}
+
+test "each missing check exposes the matching safety violation" {
+    for fault in [Fault.SkipOwner, Fault.SkipId] {
+        let spec = verify.spec<RaceModel, Race, Turn>(RaceModel { rooms: 1, fault })
+        let found = spec.try_explore(.{ name: "mutant" })
+        if found.verdict is verify.Proof.Violated { id, witness: verify.Witness.Trace { steps, .. }, .. } {
+            if fault == Fault.SkipOwner { assert id.op == "return" && steps.len() == 3 }
+            else { assert id.op == "commit" && steps.len() == 6 }
+            // Replay the exact witness on the guarded machine. Only the
+            // last operation must be rejected.
+            let state = Race {}
+            let guarded = RaceModel { rooms: 1 }
+            for i: u64 in 0..(steps.len() - 1) {
+                let .Some(next) = advance(guarded, state, steps[i]) else { assert false; return }
+                state = next
+            }
+            assert advance(guarded, state, steps[steps.len() - 1]) is .None
+        } else { assert false }
+    }
+}
+
+test "domain rejects the foreign return and obsolete result with the same token" {
+    let old = Lease { id: "1", owner: "alice", token: "same", task: "task" }
+    let foreign = old.clone()
+    foreign.owner = "bob"
+    let begun = start_claim(free_room(), old, true, 1).next
+    let held = act(begun, old, Action.Finish { releasing: false, success: true }, 2).next
+    assert held.phase == Phase.Claimed
+    let denied = act(held, foreign, .Release, 3)
+    assert denied.reason == Reason.NotOwner && denied.next == held
+    let leaving = act(held, old, .Release, 4).next
+    let free = act(leaving, old, Action.Finish { releasing: true, success: true }, 5).next
+    let fresh = old.clone()
+    fresh.id = "2"
+    let again = start_claim(free, fresh, true, 6).next
+    assert again.phase == Phase.Claiming
+    let saved = Binding { pool: "pool", session: "alice", room: "1", lease: fresh }
+    let delayed = Binding { pool: "pool", session: "alice", room: "1", lease: old }
+    let result = complete(again, saved, delayed, false, true, 7)
+    assert result.decision.reason == Reason.NotOwner && result.decision.next == again
+    assert result.binding == .Some(saved)
+}
+
+test "an old heartbeat cannot bypass a surviving child or authorize a second search" {
+    let model = RaceModel { rooms: 2 }
+    let state = Race {}
+    for a in [Turn { room: 1, op: .Book, actor: 1 }, Turn { room: 1, op: .Crash }, Turn { room: 1, op: .Age }] {
+        let .Some(next) = advance(model, state, a) else { assert false; return }
+        state = next
+    }
+    let retry = Turn { room: 1, op: .Retry, actor: 1 }
+    assert advance(model, state, retry) is .None
+    assert advance(model, state, Turn { room: 1, op: .Book, actor: 2 }) is .None
+    assert advance(model, state, Turn { room: 2, op: .Book, actor: 1 }) is .None
+    assert advance(model, state, Turn { room: 2, op: .Book, actor: 2 }) is .Some(_)
+    let .Some(exited) = advance(model, state, Turn { room: 1, op: .Exit }) else { assert false; return }
+    assert advance(model, exited, retry) is .Some(_)
+}

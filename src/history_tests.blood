@@ -1,0 +1,93 @@
+namespace inn
+
+// Independent specification for a single initially free room, one task per
+// client and no returns. Zero denotes an identity hidden by a lost reply.
+@derive(Eq, Hash, Copy)
+priv struct Occupant { priv client: u16 = 0, priv id: u64 = 0, priv pending: bool = false }
+
+@derive(Eq, Copy)
+priv enum Answer { Claimed, NoCheckout, Unknown, Start, Pending, Finish }
+
+@derive(Copy)
+priv struct Observation { priv client: u16, priv answer: Answer, priv id: u64 = 0 }
+
+@derive(Copy)
+priv struct BookHistory {}
+
+impl verify.Model<Occupant, Observation> for BookHistory {
+    fn init(_m: Self, mut out: Vec<Occupant>) { out.push(Occupant {}) }
+    // Linearizability checks step the supplied calls directly.
+    fn actions(_m: Self, _s: Occupant, mut _out: Vec<Observation>) {}
+    fn step(_m: Self, s: Occupant, a: Observation) -> Option<Occupant> {
+        let own = a.client == s.client
+        let free = s.client == 0
+        match a.answer {
+            .NoCheckout => if !free && !own { .Some(s) } else { .None },
+            .Unknown => if free { .Some(Occupant { client: a.client }) } else { .Some(s) },
+            .Claimed => if !s.pending && (free || (own && (s.id == 0 || s.id == a.id))) {
+                .Some(Occupant { client: a.client, id: a.id })
+            } else { .None },
+            .Start => if free { .Some(Occupant { client: a.client, id: a.id, pending: true }) } else { .None },
+            .Pending => if own && s.pending && s.id == a.id { .Some(s) } else { .None },
+            .Finish => if own && s.pending && s.id == a.id {
+                .Some(Occupant { client: a.client, id: a.id })
+            } else { .None },
+        }
+    }
+}
+
+impl verify.Named<Observation> for BookHistory {
+    fn action_name(_m: Self, a: Observation) -> str {
+        match a.answer {
+            .NoCheckout => "no_checkout",
+            .Claimed => "claimed ${a.id}",
+            .Unknown => "lost",
+            .Start => "start ${a.id}",
+            .Pending => "pending ${a.id}",
+            .Finish => "finish ${a.id}",
+        }
+    }
+}
+
+priv fn observed(client: u16, start: u64, end: u64, answer: Answer, id: u64) -> verify.Call<Observation> {
+    let a = Observation { client, answer, id }
+    if answer is .Unknown { return verify.Call.indeterminate<Observation>(client, start, 0, a) }
+    verify.Call.completed<Observation>(client, start, end, 0, a)
+}
+
+priv fn check_history(move h: Vec<verify.Call<Observation>>) needs { std.test.Asserts } {
+    verify.spec<BookHistory, Occupant, Observation>(BookHistory {}).linearizable(move h, name: "pool")
+}
+
+priv fn impossible(move h: Vec<verify.Call<Observation>>) -> bool {
+    let p = verify.spec<BookHistory, Occupant, Observation>(BookHistory {}).try_linearizable(move h, name: "pool")
+    if p is verify.Proof.Violated { id, .. } { return id.kind == verify.FailureKind.Linearizability }
+    false
+}
+
+test "a concurrent winner may finish last" {
+    check_history([observed(1, 1, 5, .Claimed, 41), observed(2, 2, 3, .NoCheckout, 0)])
+}
+
+test "a lost response permits a commit and an identical replay" {
+    check_history([
+        observed(1, 1, 5, .Unknown, 0), observed(2, 2, 3, .NoCheckout, 0),
+        observed(1, 6, 7, .Claimed, 41), observed(1, 8, 9, .Claimed, 41),
+    ])
+    check_history([observed(1, 1, 2, .Unknown, 0), observed(2, 3, 4, .Claimed, 42)])
+}
+
+test "two winners, a changed identity and a loss before the winner starts are impossible" {
+    assert impossible([observed(1, 1, 5, .Claimed, 41), observed(2, 2, 3, .Claimed, 42)])
+    assert impossible([observed(1, 1, 2, .Claimed, 41), observed(1, 3, 4, .Claimed, 42)])
+    assert impossible([observed(2, 1, 2, .NoCheckout, 0), observed(1, 3, 4, .Claimed, 41)])
+}
+
+test "pending observations require separate start and finish commits" {
+    check_history([
+        observed(1, 1, 2, .Start, 41), observed(1, 3, 4, .Pending, 41),
+        observed(2, 5, 6, .NoCheckout, 0), observed(1, 7, 8, .Finish, 41),
+    ])
+    assert impossible([observed(1, 1, 2, .Claimed, 41), observed(1, 3, 4, .Pending, 41)])
+    assert impossible([observed(1, 1, 2, .Start, 41), observed(1, 3, 4, .Finish, 42)])
+}
