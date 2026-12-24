@@ -154,7 +154,7 @@ def validate(samples):
     require(set(samples["clients"]) == set(CLIENTS), "missing clients")
     for name in CLIENTS:
         version, digest = samples["clients"][name]
-        require(re.fullmatch(rf"git-{name} [0-9.]+(-dev)?", version)
+        require(re.fullmatch(rf"git-{name} [0-9.]+(-dev|-rc[.]1)?", version)
                 and re.fullmatch("[a-f0-9]{64}", digest), "invalid client metadata")
     require(re.fullmatch(r"git version [0-9.]+", samples["git"]), "invalid Git version")
     for key in ("arch", "python", "sqlite"):
