@@ -20,9 +20,9 @@ priv struct Race {
 }
 
 @derive(Eq, Copy)
-priv enum Fault { None, SkipOwner, SkipId }
+priv enum ModelFault { None, SkipOwner, SkipId }
 @derive(Copy)
-priv struct RaceModel { priv rooms: u8, priv fault: Fault = .None, priv retry: bool = true }
+priv struct RaceModel { priv rooms: u8, priv fault: ModelFault = .None, priv retry: bool = true }
 
 @derive(Eq, Copy)
 priv enum Move { Book, Return, Finish, Lose, Fail, Crash, Exit, Retry, Age, Refresh, Delayed, Idle }
@@ -46,7 +46,7 @@ priv fn advance(m: RaceModel, s: Race, a: Turn) -> Option<Race> {
         },
         .Return => {
             if r.stage != Stage.Claimed { return .None }
-            if a.actor != r.owner && m.fault != Fault.SkipOwner { return .None }
+            if a.actor != r.owner && m.fault != ModelFault.SkipOwner { return .None }
             n.foreign_return = a.actor != r.owner
             r.stage = .Running
             r.returning = true
@@ -81,7 +81,7 @@ priv fn advance(m: RaceModel, s: Race, a: Turn) -> Option<Race> {
             if a.room != 1 || r.stage != Stage.Running || r.returning || r.owner != s.original { return .None }
             // Only inject a duplicate after a different lease has started.
             if r.id < 2 { return .None }
-            if m.fault != Fault.SkipId && r.id != 1 { return .None }
+            if m.fault != ModelFault.SkipId && r.id != 1 { return .None }
             r.stage = .Claimed
             n.delayed_commit = true
         },
@@ -187,11 +187,11 @@ test "without eventual owner retry a stalled booking persists forever" {
 }
 
 test "each missing check exposes the matching safety violation" {
-    for fault in [Fault.SkipOwner, Fault.SkipId] {
+    for fault in [ModelFault.SkipOwner, ModelFault.SkipId] {
         let spec = verify.spec<RaceModel, Race, Turn>(RaceModel { rooms: 1, fault })
         let found = spec.try_explore(.{ name: "mutant" })
         if found.verdict is verify.Proof.Violated { id, witness: verify.Witness.Trace { steps, .. }, .. } {
-            if fault == Fault.SkipOwner { assert id.op == "return" && steps.len() == 3 }
+            if fault == ModelFault.SkipOwner { assert id.op == "return" && steps.len() == 3 }
             else { assert id.op == "commit" && steps.len() == 6 }
             // Replay the exact witness on the guarded machine. Only the
             // last operation must be rejected.

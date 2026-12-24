@@ -1,0 +1,112 @@
+namespace inn
+
+fn safe_name(s: str) -> bool {
+    if s == "" || s == "." || s == ".." || s.starts_with("-") || s.contains("/") { return false }
+    for ch in s.chars() {
+        if ch < 32 || ch == 127 { return false }
+    }
+    true
+}
+
+fn basename(s: str) -> str {
+    let parts = s.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+fn id() -> str needs { std.sys.Random } fails { Fault } {
+    let .Ok(bytes) = try std.sys.Random.bytes(16) else { fail storage_error() }
+    std.enc.hex_str(bytes)
+}
+
+fn digest(s: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(s))
+}
+
+fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns.to_u64() / 1000000
+}
+
+struct Pool { root: str, repo: str, path: str, marker: str, data: str, uid: str }
+
+fn pool_info(root: str, repo: str, uid: str) -> Pool {
+    let path = "$root/repo-0"
+    Pool { root: root.clone(), repo: repo.clone(), path: path.clone(), marker: "$path/.git/repo-pool-bend.db", data: "$root/.repo-pool-bend", uid: uid.clone() }
+}
+
+@derive(std.Json)
+struct Created {
+    repository: str, root: str, base_branch: str = "main", sync_mode: str = "none", remote: str = "origin",
+    total: u64 = 1, added: Vec<str>, paths: Vec<str>, unavailable: Vec<str>, healthy: bool = true, issues: Vec<str>, next: str,
+}
+
+fn create(req: Request) -> str needs { Native, Registry, Git, std.sys.Fs, std.sys.Random } fails { Fault } {
+    let root = req.root
+    let source = req.source
+    if Native.dir(source, 0) != 1 { fail fault("invalid_source", "Use an absolute local Git repository path.") }
+    let repo = req.repo.clone()
+    if repo == "" {
+        repo = basename(source)
+        if repo.ends_with(".git") { repo = repo[0..repo.len()-4].clone() }
+    }
+    if !safe_name(repo) { fail usage() }
+    let p = pool_info(root, repo, id()?)
+    if (try std.sys.Fs.create_dir(root)) is .Err { fail fault("invalid_pool", "Choose a new pool directory.") }
+    if (try std.sys.Fs.create_dir(p.data)) is .Err { fail storage_error() }
+    let _ = Git.run(["clone", "--no-local", "--branch", "main", "--", source.clone(), p.path.clone()], "")?
+    if branch(p.path)? != "main" || !clean(p.path)? { fail fault("not_ready", "The clone must be clean on main.") }
+    connect(REG, "${p.data}/pool.db", true)?
+    if scalar(REG, "PRAGMA journal_mode=WAL", [])? != "wal" { fail storage_error() }
+    begin(REG)?
+    registry_schema()?
+    exec_sql(REG, "INSERT INTO settings(singleton,id,root,name) VALUES(1,?,?,?)", [p.uid.clone(), root.clone(), basename(root)])?
+    exec_sql(REG, "INSERT INTO repositories(name,base_branch,remote_identity) VALUES(?,'main',?)", [repo.clone(), digest(source)])?
+    exec_sql(REG, "INSERT INTO checkouts VALUES('repo-0',?,?)", [repo.clone(), p.path.clone()])?
+    connect(MARK, p.marker, true)?
+    begin(MARK)?
+    marker_schema()?
+    exec_sql(MARK, "INSERT INTO binding VALUES(1,?,'repo-0')", [p.uid.clone()])?
+    exec_sql(MARK, "INSERT INTO location VALUES(1,?)", [root.clone()])?
+    exec_sql(MARK, "INSERT INTO publication VALUES(?)", [id()?])?
+    commit(MARK)?
+    commit(REG)?
+    // Publish only after both databases are complete.
+    if (try std.sys.Fs.write_atomic("${p.data}/blood-id", p.uid)) is .Err { fail storage_error() }
+    std.json.encode(Created {
+        repository: repo.clone(), root: root.clone(), added: [p.path.clone()], paths: [p.path.clone()],
+        unavailable: [], issues: [], next: "git blood --pool '$root' book TASK --repo $repo",
+    })
+}
+
+fn invalid_pool() -> Fault {
+    fault("invalid_pool", "Expected a private Blood test pool with one registered room.")
+}
+
+fn validate(p: Pool) needs { Native, Registry } fails { Fault } {
+    if Native.dir(p.path, 0) != 1 || Native.dir("${p.path}/.git", 0) != 1 || Native.file(p.marker) != 1 { fail invalid_pool() }
+    let match_pool = scalar(REG, "SELECT count(*) FROM settings s,checkouts c JOIN repositories r ON r.name=c.repository WHERE s.id=? AND s.root=? AND c.name='repo-0' AND c.path=? AND r.name=? AND r.base_branch='main' AND r.sync_mode='none'", [p.uid.clone(), p.root.clone(), p.path.clone(), p.repo.clone()])?
+    let match_marker = scalar(MARK, "SELECT count(*) FROM binding,location WHERE pool_id=? AND checkout='repo-0' AND root=?", [p.uid.clone(), p.root.clone()])?
+    if match_pool != "1" || match_marker != "1" { fail invalid_pool() }
+}
+
+fn open_pool(req: Request) -> Pool needs { Native, Registry, std.sys.Fs } fails { Fault } {
+    let data = "${req.root}/.repo-pool-bend"
+    let gate = "$data/blood-id"
+    if Native.dir(req.root, 1) != 1 || Native.dir(data, 1) != 1 || Native.file(gate) != 1 { fail invalid_pool() }
+    let uid = try { std.sys.Fs.read_text(gate)? } catch { _ => fail invalid_pool() }
+    if uid.len() != 32 || !std.enc.is_lower_hex(uid) { fail invalid_pool() }
+    connect(REG, "$data/pool.db", false)?
+    if scalar(REG, "PRAGMA user_version", [])? != "5" { fail invalid_pool() }
+    let repo = scalar(REG, "SELECT repository FROM checkouts", [])?
+    let p = pool_info(req.root, repo, uid)
+    if Native.dir(p.path, 0) != 1 || Native.dir("${p.path}/.git", 0) != 1 || Native.file(p.marker) != 1 { fail invalid_pool() }
+    if req.verb != "room" {
+        let session_key = digest(req.session)
+        connect(SESSION, "$data/session-$session_key.db", true)?
+        begin(SESSION)?
+        if Native.idle(p.marker) != 1 { fail busy() }
+    }
+    connect(MARK, p.marker, false)?
+    if req.verb != "room" { begin(MARK)? }
+    validate(p)?
+    p
+}
