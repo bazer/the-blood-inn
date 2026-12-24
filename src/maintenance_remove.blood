@@ -1,0 +1,84 @@
+namespace inn
+
+fn review_version() -> str needs { Registry } fails { Fault } {
+    scalar(REG, "PRAGMA data_version", [])?
+}
+
+fn review_gate(r: ReviewedRoom) -> bool needs { Native, std.sys.Fs } {
+    if Native.dir(r.path, 0) != 1 || Native.dir("${r.path}/.git", 0) != 1 || Native.file(r.marker) != 1 { return false }
+    for suffix in ["-wal", "-journal", "-shm"] {
+        if std.sys.Fs.exists("${r.marker}$suffix") ?? true { return false }
+    }
+    true
+}
+
+fn still_safe(p: Pool, r: ReviewedRoom, g: BranchReview, item: BranchSelection, version: str) -> bool
+    needs { Registry, Native, Git, std.sys.Fs } fails { Fault } {
+    if review_git(r.path, ["symbolic-ref", "--no-recurse", "HEAD"])? != g.head { return false }
+    if direct_tip(r.path, g.head)? != g.head_tip || direct_tip(r.path, g.base)? != g.base_tip { return false }
+    if direct_tip(r.path, g.upstream)? != g.upstream_tip || direct_tip(r.path, item.ref)? != item.tip { return false }
+    if review_git(r.path, ["for-each-ref", "--format=%(upstream)", g.base.clone()])? != g.upstream { return false }
+    if review_aliases(r.path)?.contains(item.ref) || remote_identity(r.path, r.remote)? != r.identity { return false }
+    if review_binding(r)? != r.binding || !review_gate(r) { return false }
+    validate(p)?
+    if scalar(REG, "SELECT EXISTS(SELECT 1 FROM leases WHERE checkout=? UNION ALL SELECT 1 FROM sessions WHERE checkout=?)", [r.name.clone(),r.name.clone()])? != "0" { return false }
+    review_version()? == version
+}
+
+fn prepared(mut child: std.sys.PipeChild, commands: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    child.write_all(commands)?
+    let reply = std.bytes.Bytes.new()
+    let expected = "start: ok\nprepare: ok\n"
+    while reply.len() < expected.len() {
+        if child.read_within(mut reply, 15000000000)? == 0 { return false }
+    }
+    (reply.to_str() ?? "") == expected
+}
+
+// Verifying the current branch also locks HEAD. At prepare, all expected
+// old object IDs must match. Never commit on partial input or failed checks.
+fn remove_transaction(p: Pool, r: ReviewedRoom, g: BranchReview, item: BranchSelection, version: str) -> bool
+    needs { Registry, Native, Git, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let extra = if g.head == g.base { "" } else { "verify ${g.head} ${g.head_tip}\n" }
+    let commands = "start\nverify ${g.base} ${g.base_tip}\nverify ${g.upstream} ${g.upstream_tip}\n${extra}delete ${item.ref} ${item.tip}\nprepare\n"
+    let cmd = std.sys.command("/usr/bin/flock")
+    cmd.args = ["-n", "-F", r.marker.clone(), "/usr/bin/timeout", "--kill-after=1s", "15s", "/usr/bin/git", "-C", r.path.clone(), "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "update-ref", "--no-deref", "--stdin"]
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file", "GIT_NO_LAZY_FETCH=1"])
+    cmd.timeout_ns = 18000000000
+    let child = std.sys.spawn_stdin(cmd)?
+    let ready = prepared(mut child, commands) ?? false
+    let approved = ready && (still_safe(p, r, g, item, version) ?? false)
+    let sent = try child.write_all(if approved { "commit\n" } else { "abort\n" })
+    let result = child.close()?
+    approved && sent is .Ok && result.status == .Code(0) && result.stdout == "commit: ok\n"
+}
+
+fn review_item(root: str, item: BranchSelection, apply: bool) -> str
+    needs { Registry, Native, Git, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Fault } {
+    let version = review_version()?
+    let r = reviewed_room(root, item.checkout, now_ms())?
+    if r.state != "unreserved" { return "reserved" }
+    if r.bound { return "binding_without_lease" }
+    if !review_gate(r) { return "unavailable" }
+    r.binding = review_binding(r)?
+    if item.binding != "" && item.binding != r.binding { return "binding_changed" }
+    let p = load_room(root, item.checkout)?
+    defer Native.close_slot(MARK)
+    lock_room(p)?
+    if review_version()? != version { return "pool_changed" }
+    let g = review_branches(r)?
+    if g.reason != "verified" { return g.reason.clone() }
+    if item.comparison != "" && item.comparison != comparison(g) { return "comparison_changed" }
+    for branch in g.branches {
+        if branch.ref != item.ref { continue }
+        if branch.tip != item.tip { return "tip_changed" }
+        if !branch.candidate { return branch.reason.clone() }
+        if g.aliases.contains(branch.ref) { return "symbolic" }
+        if review_git(r.path, ["merge-base", item.tip.clone(), g.base_tip.clone()])? != item.tip { return "unmerged" }
+        if review_version()? != version || review_binding(r)? != r.binding { return "pool_changed" }
+        if !apply { return "planned" }
+        if remove_transaction(p, r, g, item, version) ?? false { return "removed" }
+        return "failed"
+    }
+    "missing"
+}
