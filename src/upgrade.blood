@@ -1,0 +1,46 @@
+namespace inn
+
+// All steps, including the version change, belong to the caller's writer.
+// SQLite also rewrites the table SQL, so check the resulting definitions.
+fn upgrade_locked(root: str, uid: str) needs { Native, Registry } fails { Fault } {
+    if Native.attached() != 1 { fail invalid_pool() }
+    let old = identify(root, uid)?
+    if old.version == "5" { return }
+    if old.version == "1" {
+        exec_sql(REG, "ALTER TABLE repositories ADD COLUMN remote TEXT NOT NULL DEFAULT 'origin'", [])?
+        exec_sql(REG, "ALTER TABLE repositories ADD COLUMN remote_identity TEXT NOT NULL DEFAULT ''", [])?
+        exec_sql(REG, "ALTER TABLE leases ADD COLUMN error TEXT NOT NULL DEFAULT ''", [])?
+        exec_sql(REG, "ALTER TABLE leases ADD COLUMN pulled_at INTEGER", [])?
+        exec_sql(REG, "ALTER TABLE events ADD COLUMN error TEXT NOT NULL DEFAULT ''", [])?
+        exec_sql(REG, "ALTER TABLE events ADD COLUMN head TEXT NOT NULL DEFAULT ''", [])?
+    }
+    if old.version == "1" || old.version == "2" {
+        exec_sql(REG, IMPORTS_SQL, [])?
+        exec_sql(REG, "ALTER TABLE events ADD COLUMN source_id TEXT", [])?
+        exec_sql(REG, "ALTER TABLE events ADD COLUMN source_json TEXT", [])?
+    }
+    if old.version != "4" {
+        exec_sql(REG, "ALTER TABLE settings ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'UTC'", [])?
+    }
+    // Preserve raw ff-only values while widening the constraint. Do not
+    // rebuild the referenced table or disable foreign keys.
+    if old.version != "1" {
+        exec_sql(REG, "ALTER TABLE repositories RENAME COLUMN sync_mode TO previous_mode", [])?
+    }
+    exec_sql(REG, "ALTER TABLE repositories ADD COLUMN $POLICY_COLUMN", [])?
+    if old.version != "1" {
+        exec_sql(REG, "UPDATE repositories SET sync_mode=previous_mode", [])?
+        exec_sql(REG, "ALTER TABLE repositories DROP COLUMN previous_mode", [])?
+    }
+    if scalar(REG, "PRAGMA integrity_check(1)", [])? != "ok" ||
+        scalar(REG, "SELECT count(*) FROM pragma_foreign_key_check", [])? != "0" { fail invalid_pool() }
+    exec_sql(REG, "PRAGMA user_version=5", [])?
+    if identify(root, uid)?.version != "5" || Native.attached() != 1 { fail invalid_pool() }
+}
+
+fn ensure_current(root: str, catalog: Catalog) needs { Native, Registry } fails { Fault } {
+    if catalog.version == "5" { return }
+    begin(REG)?
+    upgrade_locked(root, catalog.uid)?
+    commit(REG)?
+}

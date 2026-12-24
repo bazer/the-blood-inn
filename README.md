@@ -7,13 +7,15 @@ recovers the same reservation.
 
 This is the third implementation of the protocol used by
 [The Git Inn](https://github.com/bazer/the-git-inn) and
-[The Cinch Inn](https://github.com/bazer/the-cinch-inn). [Stage 5](docs/compatibility.md)
-adds multi-repository pools, synchronization, history, diagnostics and
-reviewed branch removal.
+[The Cinch Inn](https://github.com/bazer/the-cinch-inn). The
+[CLI comparison](docs/compatibility.md) covers multi-repository pools,
+synchronization, history, diagnostics and reviewed branch removal.
+[Stage 6](docs/storage.md) tests registry upgrades, offline restoration
+and switching clients during a booking.
 
-**Use trusted, disposable fixtures only.** Keep each pool under a
-single manager. Cross-client storage, migrations and real development
-pools remain outside the [current milestone](PLAN.md).
+**Use trusted, disposable fixtures only.** Keep each real pool under a
+single manager. Back up older fixtures offline before inspection. Even
+`git blood status` can upgrade a recognized registry to schema 5.
 
 ## Build
 
@@ -43,7 +45,7 @@ checks for a Blood-specific marker before reopening its database.
 ```sh
 (
   set -eu
-  unset REPO_POOL CODEX_THREAD_ID GIT_INN_SESSION
+  unset REPO_POOL CODEX_THREAD_ID GIT_INN_SESSION BLOOD_INN_HANDOFF
   export PATH="$PWD/bin:$PATH"
   demo=$(mktemp -d /tmp/blood-inn-demo.XXXXXXXX)
   export BLOOD_INN_TEST_ROOT="$demo" HOME="$demo"
@@ -81,6 +83,7 @@ gets human-readable summaries and tables by default.
 - [Inspect status, history and access, or watch a pool](docs/views.md)
 - [Preview branch removal, install the CLI and enable completion](docs/maintenance.md)
 - [Check compatibility and known differences](docs/compatibility.md)
+- [Check storage support and restore an offline backup](docs/storage.md)
 
 ## What the tests cover
 
@@ -90,7 +93,9 @@ gets human-readable summaries and tables by default.
 | `make safety` | Write failures, stale bindings and completions, Git state, held locks, concurrent requests and pool isolation |
 | `make compare` | [The three clients](docs/recovery.md) in independent pools, lost replies, eight interruption points per client, surviving children and newly captured histories |
 | `make cli` | Multi-room selection, concurrent setup, Python import, isolated transports, terminal views, approval and installation |
-| `make measure` | [Development cycle](docs/compatibility.md#development-cycle) in disposable copies with a deliberate type error and repair |
+| `make schema` | [Schemas 1–5](docs/storage.md), offline restore, migration interruptions, unknown versions and private file checks |
+| `make handoff` | [Live reservations](docs/handoff.md), [interrupted work and locks](docs/handoff-crash.md) across the three pinned clients |
+| `make measure` | [Development cycle](docs/storage.md#reproduction) in disposable copies with a deliberate type error and repair |
 
 The [domain](src/domain.blood) is pure. The [command layer](src/booking.blood)
 uses typed services for Git, SQLite, time and random IDs. Blood owns the

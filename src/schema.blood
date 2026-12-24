@@ -1,16 +1,46 @@
 namespace inn
 
-// Schema 5, captured from a clean Git Inn 0.8.0 fixture.
+// Git Inn 0.8.0 and Cinch 0.1.0 create the two auxiliary tables lazily
+// in some layouts. An absent binding is never a credential.
+const SESSIONS_SQL: str = "CREATE TABLE sessions(session TEXT PRIMARY KEY NOT NULL, pool_id TEXT NOT NULL, root TEXT NOT NULL, repository TEXT NOT NULL, checkout TEXT NOT NULL UNIQUE, reservation_id TEXT NOT NULL UNIQUE REFERENCES leases(reservation_id) ON DELETE CASCADE, owner TEXT NOT NULL, token TEXT NOT NULL)"
+const PENDING_SQL: str = "CREATE TABLE pending_rooms(name TEXT PRIMARY KEY,repository TEXT NOT NULL,files TEXT NOT NULL,nonce TEXT NOT NULL,head TEXT NOT NULL)"
+const IMPORTS_SQL: str = "CREATE TABLE imports(sha256 TEXT PRIMARY KEY NOT NULL, repository TEXT NOT NULL REFERENCES repositories(name), root TEXT NOT NULL, imported_at INTEGER NOT NULL, checkouts INTEGER NOT NULL, leases INTEGER NOT NULL, events INTEGER NOT NULL, metadata TEXT NOT NULL)"
+const POLICY_COLUMN: str = "sync_mode TEXT NOT NULL DEFAULT 'none' CHECK(sync_mode IN ('none','ff-only','both','on-claim'))"
+
+fn has_table(name: str) -> bool needs { Registry } fails { Fault } {
+    scalar(REG, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?", [name.clone()])? == "1"
+}
+
+// Match the complete SQL including column order, constraints and quoted
+// defaults. Each entry is also used for creating fresh schema 5 registries.
+fn layout(version: str) -> Vec<str> fails { Fault } {
+    let tracking = match version {
+        "1" => ""
+        "2" | "3" | "4" => ", remote TEXT NOT NULL DEFAULT 'origin', sync_mode TEXT NOT NULL DEFAULT 'none' CHECK(sync_mode IN ('none','ff-only')), remote_identity TEXT NOT NULL DEFAULT ''"
+        "5" => ", remote TEXT NOT NULL DEFAULT 'origin', remote_identity TEXT NOT NULL DEFAULT '', $POLICY_COLUMN"
+        _ => fail invalid_pool()
+    }
+    let log = if version == "1" { "" } else { ", error TEXT NOT NULL DEFAULT '', head TEXT NOT NULL DEFAULT ''" }
+    let lease = if version == "1" { "" } else { "error TEXT NOT NULL DEFAULT '', pulled_at INTEGER, " }
+    let imports = version != "1" && version != "2"
+    let source = if imports { ", source_id TEXT, source_json TEXT" } else { "" }
+    let zone = if version == "4" || version == "5" { ", time_zone TEXT NOT NULL DEFAULT 'UTC'" } else { "" }
+    let ddl: Vec<str> = [
+        "CREATE TABLE checkouts(name TEXT PRIMARY KEY NOT NULL, repository TEXT NOT NULL REFERENCES repositories(name), path TEXT UNIQUE NOT NULL)",
+        "CREATE TABLE events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, checkout TEXT NOT NULL REFERENCES checkouts(name), reservation_id TEXT NOT NULL, owner TEXT NOT NULL, task TEXT NOT NULL, operation TEXT NOT NULL$log$source)",
+        "CREATE INDEX events_checkout ON events(checkout,sequence DESC)",
+    ]
+    if imports { ddl.push(IMPORTS_SQL.clone()) }
+    ddl.push("CREATE TABLE leases(checkout TEXT PRIMARY KEY NOT NULL REFERENCES checkouts(name), reservation_id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL CHECK(length(owner)>0), token TEXT NOT NULL UNIQUE, task TEXT NOT NULL CHECK(length(task)>0), claimed_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, state TEXT NOT NULL, operation TEXT NOT NULL, ${lease}CHECK((state='claiming' AND operation='claim') OR (state='claimed' AND operation='') OR (state='releasing' AND operation='release') OR (state='blocked' AND operation IN ('claim','release'))))")
+    ddl.push("CREATE TABLE repositories(name TEXT PRIMARY KEY NOT NULL, base_branch TEXT NOT NULL$tracking)")
+    ddl.push("CREATE TABLE settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT UNIQUE NOT NULL, root TEXT NOT NULL, name TEXT NOT NULL$zone)")
+    ddl
+}
+
 fn registry_schema() needs { Registry } fails { Fault } {
-    exec_sql(REG, "CREATE TABLE settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT UNIQUE NOT NULL, root TEXT NOT NULL, name TEXT NOT NULL, time_zone TEXT NOT NULL DEFAULT 'UTC')", [])?
-    exec_sql(REG, "CREATE TABLE repositories(name TEXT PRIMARY KEY NOT NULL, base_branch TEXT NOT NULL, remote TEXT NOT NULL DEFAULT 'origin', remote_identity TEXT NOT NULL DEFAULT '', sync_mode TEXT NOT NULL DEFAULT 'none' CHECK(sync_mode IN ('none','ff-only','both','on-claim')))", [])?
-    exec_sql(REG, "CREATE TABLE checkouts(name TEXT PRIMARY KEY NOT NULL, repository TEXT NOT NULL REFERENCES repositories(name), path TEXT UNIQUE NOT NULL)", [])?
-    exec_sql(REG, "CREATE TABLE leases(checkout TEXT PRIMARY KEY NOT NULL REFERENCES checkouts(name), reservation_id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL CHECK(length(owner)>0), token TEXT NOT NULL UNIQUE, task TEXT NOT NULL CHECK(length(task)>0), claimed_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, state TEXT NOT NULL, operation TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', pulled_at INTEGER, CHECK((state='claiming' AND operation='claim') OR (state='claimed' AND operation='') OR (state='releasing' AND operation='release') OR (state='blocked' AND operation IN ('claim','release'))))", [])?
-    exec_sql(REG, "CREATE TABLE events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, checkout TEXT NOT NULL REFERENCES checkouts(name), reservation_id TEXT NOT NULL, owner TEXT NOT NULL, task TEXT NOT NULL, operation TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', head TEXT NOT NULL DEFAULT '', source_id TEXT, source_json TEXT)", [])?
-    exec_sql(REG, "CREATE INDEX events_checkout ON events(checkout,sequence DESC)", [])?
-    exec_sql(REG, "CREATE TABLE imports(sha256 TEXT PRIMARY KEY NOT NULL, repository TEXT NOT NULL REFERENCES repositories(name), root TEXT NOT NULL, imported_at INTEGER NOT NULL, checkouts INTEGER NOT NULL, leases INTEGER NOT NULL, events INTEGER NOT NULL, metadata TEXT NOT NULL)", [])?
-    exec_sql(REG, "CREATE TABLE pending_rooms(name TEXT PRIMARY KEY,repository TEXT NOT NULL,files TEXT NOT NULL,nonce TEXT NOT NULL,head TEXT NOT NULL)", [])?
-    exec_sql(REG, "CREATE TABLE sessions(session TEXT PRIMARY KEY NOT NULL, pool_id TEXT NOT NULL, root TEXT NOT NULL, repository TEXT NOT NULL, checkout TEXT NOT NULL UNIQUE, reservation_id TEXT NOT NULL UNIQUE REFERENCES leases(reservation_id) ON DELETE CASCADE, owner TEXT NOT NULL, token TEXT NOT NULL)", [])?
+    for sql in layout("5")? { exec_sql(REG, sql, [])? }
+    exec_sql(REG, PENDING_SQL, [])?
+    exec_sql(REG, SESSIONS_SQL, [])?
     exec_sql(REG, "PRAGMA user_version=5", [])?
 }
 

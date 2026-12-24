@@ -102,7 +102,8 @@ struct ReviewedRoom {
 }
 
 fn reviewed_room(root: str, room: str, now: u64) -> ReviewedRoom needs { Registry } fails { Fault } {
-    let row = Registry.query(REG, "SELECT c.repository,c.path,r.base_branch,r.remote,r.remote_identity,r.sync_mode,coalesce(l.state,'unreserved'),l.operation,strftime('%Y-%m-%dT%H:%M:%fZ',l.updated_at/1000.0,'unixepoch'),coalesce(l.updated_at,0),EXISTS(SELECT 1 FROM sessions WHERE checkout=c.name) FROM checkouts c JOIN repositories r ON r.name=c.repository LEFT JOIN leases l ON l.checkout=c.name WHERE c.name=?", [room.clone()])?
+    let bound = if has_table("sessions")? { "EXISTS(SELECT 1 FROM sessions WHERE checkout=c.name)" } else { "0" }
+    let row = Registry.query(REG, "SELECT c.repository,c.path,r.base_branch,r.remote,r.remote_identity,r.sync_mode,coalesce(l.state,'unreserved'),l.operation,strftime('%Y-%m-%dT%H:%M:%fZ',l.updated_at/1000.0,'unixepoch'),coalesce(l.updated_at,0),$bound FROM checkouts c JOIN repositories r ON r.name=c.repository LEFT JOIN leases l ON l.checkout=c.name WHERE c.name=?", [room.clone()])?
     if row.is_empty() { fail fault("checkout_not_found", "Unknown room.") }
     let path = row[1]
     if !contained(root, path) { fail invalid_pool() }

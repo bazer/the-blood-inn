@@ -2,7 +2,9 @@
 
 Run these commands after the README example creates a pool. Keep the
 same private home and `BLOOD_INN_TEST_ROOT`. No session is needed for
-ordinary inspection.
+ordinary inspection. **Back up older fixtures offline first.** Status,
+history, instructions and ordinary doctor checks can all
+[upgrade the registry](storage.md#when-the-version-changes).
 
 ```sh
 git blood --pool "$demo/pool" status --fast

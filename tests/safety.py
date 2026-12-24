@@ -25,11 +25,11 @@ class Safety(unittest.TestCase):
 
     def test_event_rollback(self):
         x = self.x
-        x.sql("""CREATE TRIGGER reject_event BEFORE INSERT ON events
-                 BEGIN SELECT RAISE(ABORT,'test fault'); END""")
-        x.call("book", "alice", code=3, error="storage_error")
+        self.instrument()
+        x.call("book", "alice", code=3, error="storage_error",
+               env=dict(LD_PRELOAD=str(x.hook), STOP_REGISTRY=str(x.db),
+                        STOP_NUMBER="1", FAIL_EVENT="1"))
         x.check("free", [])
-        x.sql("DROP TRIGGER reject_event")
         x.call("book", "alice")
         x.check("claimed", CLAIM)
 

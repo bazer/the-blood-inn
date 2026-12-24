@@ -21,7 +21,8 @@ fn still_safe(p: Pool, r: ReviewedRoom, g: BranchReview, item: BranchSelection, 
     if review_aliases(r.path)?.contains(item.ref) || remote_identity(r.path, r.remote)? != r.identity { return false }
     if review_binding(r)? != r.binding || !review_gate(r) { return false }
     validate(p)?
-    if scalar(REG, "SELECT EXISTS(SELECT 1 FROM leases WHERE checkout=? UNION ALL SELECT 1 FROM sessions WHERE checkout=?)", [r.name.clone(),r.name.clone()])? != "0" { return false }
+    if scalar(REG, "SELECT count(*) FROM leases WHERE checkout=?", [r.name.clone()])? != "0" { return false }
+    if has_table("sessions")? && scalar(REG, "SELECT count(*) FROM sessions WHERE checkout=?", [r.name.clone()])? != "0" { return false }
     review_version()? == version
 }
 

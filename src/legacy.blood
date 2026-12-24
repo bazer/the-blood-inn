@@ -58,6 +58,7 @@ fn import_events(count: u64) needs { Registry, std.sys.Random } fails { Fault } 
 }
 
 fn import_receipt(req: Request, hash: str) -> str needs { Registry } fails { Fault } {
+    if !has_table("imports")? { return "" }
     let found = Registry.query(REG, "SELECT repository,root,checkouts,leases,events FROM imports WHERE sha256=?", [hash.clone()])?
     if found.is_empty() { return "" }
     if found[0] != req.repo || found[1] != req.legacy { fail bad_option("import_conflict", "This export belongs to another import.") }
@@ -87,7 +88,7 @@ fn legacy_import(original: Request) -> str needs { Native, Registry, Git, std.sy
     let n = number(scalar(LEGACY, "SELECT count(*) FROM rooms", [])?)?
     let events = number(scalar(LEGACY, "SELECT count(*) FROM history", [])?)?
     let existing = exists("${req.root}/.repo-pool-bend")
-    let uid = if existing { open_registry(req.root)? } else { "" }
+    let uid = if existing { open_storage(req.root, false)?.uid } else { "" }
     if !existing { connect(REG, ":memory:", true)?; registry_schema()? }
     let p = config(req, uid)?
     let receipt = import_receipt(req, hash)?
@@ -114,7 +115,7 @@ fn legacy_import(original: Request) -> str needs { Native, Registry, Git, std.sy
         }
         clones.push(room)
     }
-    if p.sync != "none" && p.identity == "" { fail bad_option("source_unbound", "No present clone has a verifiable source.") }
+    if n > 0 && p.sync != "none" && p.identity == "" { fail bad_option("source_unbound", "No present clone has a verifiable source.") }
     let dry = !req.stopped
     let rooms = scalar(LEGACY, "SELECT json_group_array(name) FROM (SELECT name FROM rooms ORDER BY name)", [])?
     let missing = scalar(LEGACY, "SELECT json_group_array(name) FROM (SELECT name FROM rooms WHERE missing ORDER BY name)", [])?
@@ -122,7 +123,7 @@ fn legacy_import(original: Request) -> str needs { Native, Registry, Git, std.sy
     let result = "{\"sha256\":\"$hash\",\"checkouts\":$n,\"rooms\":$rooms,\"missing\":$missing,\"reservations\":$active,\"leases\":$leases,\"events\":$events,\"already_imported\":false,\"dry_run\":$dry}"
     if dry { return result }
     if !existing { Native.close_slot(REG); uid = initialize(req)?; p.uid = uid.clone() }
-    connect(ADMIN, "${p.data}/setup.db", true)?
+    connect(ADMIN, "${p.data}/rooms.db", true)?
     begin(ADMIN)?
     let replay = import_receipt(req, hash)?
     if replay != "" { return replay }
@@ -143,6 +144,9 @@ fn legacy_import(original: Request) -> str needs { Native, Registry, Git, std.sy
         Native.close_slot(MARK)
     }
     begin(REG)?
+    upgrade_locked(p.root, p.uid)?
+    require_idle(p.repo)?
+    if room_count(p.repo)? != 0 { fail stale() }
     save_config(p)?
     for i in 0..n {
         let name = scalar(LEGACY, "SELECT name FROM rooms ORDER BY name LIMIT 1 OFFSET ?", ["$i"])?

@@ -4,7 +4,7 @@ Build a third implementation of [The Git Inn 0.8.0][inn] in [Blood][blood].
 Install a single Linux x86-64 executable, `git-blood`, invoked as `git blood`.
 Keep `git inn` and `git cinch` usable independently.
 
-[Stage 4 results and decision](docs/stage-4.md) · [Stage 5 compatibility](docs/compatibility.md)
+[Stage 4 results and decision](docs/stage-4.md) · [Stage 5 compatibility](docs/compatibility.md) · [Stage 6 storage support](docs/storage.md)
 
 **First demo.** Alice and Bob race for the last room in separate processes.
 The winner's client dies after the booking commits and before it replies.
@@ -33,8 +33,9 @@ Review the evidence before spending time on the rest of the CLI.
 - Use the installed Git Inn for development bookings. Exercise experimental
   clients only in private temporary pools with separate clones, a temporary
   home, local remotes and inherited pool, session and Git settings cleared.
-  Until Stage 6, require an explicit disposable root and refuse unfamiliar
-  pools before opening their databases. Give each client its own fixtures.
+  Require an explicit disposable root. Give each client its own fixtures
+  except in dedicated schema 5 handoff tests. Keep each live pool under
+  its original manager.
 
 ## 1. Establish a reproducible build and a comparison harness
 
@@ -154,14 +155,17 @@ explicit difference with its impact. Run the public commands through Git.
 
 ## 6. Qualify storage compatibility independently
 
-- [ ] Test schema 1–5 copies, backups, restoration, interrupted migrations
+- [x] Test schema 1–5 copies, backups, restoration, interrupted migrations
   and refusal of unknown versions. Include commands that appear read-only
   but can trigger migration.
-- [ ] In dedicated disposable schema 5 fixtures, test handoff in both
+- [x] In dedicated disposable schema 5 fixtures, test handoff in both
   directions between Blood and each reference client. Check session files,
   permissions, marker locks, surviving children, interrupted work and WAL.
-- [ ] Publish a support table. Keep real pools under a single manager.
+- [x] Publish a support table. Keep real pools under a single manager.
   A passing handoff test covers only the tested versions and scenarios.
+
+See the [support table and recovery procedure](docs/storage.md) and
+[lock differences](docs/handoff-crash.md#exclusion-and-differences).
 
 ## 7. Compare and prepare an experimental release
 

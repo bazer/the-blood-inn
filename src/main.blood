@@ -165,19 +165,20 @@ fn cli(raw: Vec<str>) -> str needs { Terminal, Native, Registry, Git, std.sys.En
     defer Native.close_all()
     let parent = std.sys.Env.var("BLOOD_INN_TEST_ROOT") ?? ""
     if parent == "" || parent == "/" || Native.dir(parent, 1) != 1 { fail invalid_pool() }
+    let handoff = explicit.starts_with("/") && verb != "maintenance" && std.sys.Env.var("BLOOD_INN_HANDOFF") == .Some("1")
     if explicit == "" { explicit = std.sys.Env.var("REPO_POOL") ?? "" }
     if explicit == "" && req.verb == "create" { explicit = source_name(req.source) }
     let dest = if explicit != "" { Destination { root: absolute(explicit)? } } else { discover(parent)? }
     let root = dest.root
     if root != "$parent/${basename(root)}" || !safe_name(basename(root)) { fail invalid_pool() }
     req.root = root.clone()
-    if verb == "pool" && dest.external == "" { return display_reply(req, pool_cli(req)?, args.contains("--json"))? }
-    match try open_registry(root) {
+    if verb == "pool" && req.verb != "pool" && dest.external == "" { return display_reply(req, pool_cli(req)?, args.contains("--json"))? }
+    let catalog = match try open_storage(root, handoff) {
         .Err(e) => {
             if verb == "doctor" && args.contains("--sandbox") { return inspect_cli("", args)? }
             fail e
         }
-        .Ok(_) => {}
+        .Ok(found) => found
     }
     if dest.external != "" {
         let row = Registry.query(REG, "SELECT name FROM checkouts WHERE path=?", [dest.external.clone()])?
@@ -185,9 +186,14 @@ fn cli(raw: Vec<str>) -> str needs { Terminal, Native, Registry, Git, std.sys.En
         let p = load_room(root, row[0])?
         open_marker(p, false)?
         Native.close_slot(MARK)
-        if verb == "pool" { Native.close_slot(REG); return display_reply(req, pool_cli(req)?, args.contains("--json"))? }
+        if verb == "pool" && req.verb != "pool" { Native.close_slot(REG); return display_reply(req, pool_cli(req)?, args.contains("--json"))? }
+    }
+    if verb == "maintenance" && catalog.version == "1" { fail bad_option("schema_version", "Maintenance requires tracking metadata in schema 2 or later.") }
+    if verb != "room" && verb != "maintenance" && !(verb == "doctor" && args.contains("--sandbox")) {
+        ensure_current(root, catalog)?
     }
     match verb {
+        "pool" => display_reply(req, inventory()?, args.contains("--json"))?
         "maintenance" => maintenance_cli(root, args)?
         "status" | "history" | "doctor" | "instructions" => inspect_cli(root, args)?
         _ => display_reply(req, booking_command(req)?, args.contains("--json"))?

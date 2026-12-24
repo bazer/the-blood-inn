@@ -7,7 +7,7 @@ workspace in place so you can inspect the resulting files.
 ```sh
 (
   set -eu
-  unset REPO_POOL CODEX_THREAD_ID GIT_INN_SESSION
+  unset REPO_POOL CODEX_THREAD_ID GIT_INN_SESSION BLOOD_INN_HANDOFF
   export PATH="$PWD/bin:$PATH"
   work=$(mktemp -d /tmp/blood-rooms.XXXXXXXX)
   export BLOOD_INN_TEST_ROOT="$work" HOME="$work"
@@ -121,4 +121,6 @@ Blood.
 The importer currently accepts UTF-8 files up to one MiB, timestamps
 understood by Blood's RFC 3339 parser and a destination repository with
 no rooms. It requires nonempty event IDs, room names, owners, tasks and
-reservation IDs. This importer does not migrate older SQLite schemas.
+reservation IDs. When applying an import to
+an existing older Blood fixture, the [SQLite upgrade](storage.md) commits
+with the history and receipt. A preview preserves the registry version.
