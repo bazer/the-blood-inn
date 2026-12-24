@@ -1,0 +1,157 @@
+namespace inn
+
+// Read one key at a time. Leave queued keys for the next frame and allow
+// escape sequences split across reads. Poll for size changes on long waits.
+fn watch_key(interval: u64, height: u64, width: u64) -> i32 needs { Terminal } {
+    let remaining = interval
+    let key: i32 = 0
+    while remaining > 0 {
+        let delay = std.num.min(remaining,100)
+        key = Terminal.key(delay.to_i32())
+        if key != 0 { break }
+        if height != Terminal.dimension(1) || width != Terminal.dimension(0) { return 0 }
+        remaining -= delay
+    }
+    if key != 27 { return key }
+    let next = Terminal.key(50)
+    if next == 0 { return 27 }
+    if next != 91 { return next }
+    let code = Terminal.key(50)
+    if code == 53 || code == 54 {
+        if Terminal.key(50) != 126 { return 0 }
+    }
+    if code < 0 { return code }
+    256 + code
+}
+
+struct WatchPosition {
+    key: str = "", frozen: str = "", scroll: u64 = 0,
+    index: u64 = 0, live: bool = true,
+}
+
+fn moved(index: u64, key: i32, page: u64, last: u64) -> u64 {
+    match key {
+        328 => 0
+        326 => last
+        321 => std.num.max(index,1) - 1
+        322 => std.num.min(index + 1,last)
+        309 => std.num.max(index,page) - page
+        310 => std.num.min(index + page,last)
+        _ => std.num.min(index,last)
+    }
+}
+
+fn watch_rows(root: str, v: View, mut pos: WatchPosition, action: i32, page: u64) -> Vec<ViewRow>
+    needs { Registry, Native, Git, std.sys.Clock } fails { Fault } {
+    let history = v.verb == "history"
+    let count: u64 = 0
+    let rows: Vec<ViewRow> = []
+    if history {
+        exec_sql(REG,"BEGIN",[])?
+        let args = event_args(v)
+        args.push(pos.key.clone())
+        let stats = Registry.query(REG,"SELECT count(*),count(*) FILTER(WHERE sequence>CAST(?7 AS INTEGER)),count(*) FILTER(WHERE sequence=CAST(?7 AS INTEGER))$EVENT_FILTER",args)?
+        count = number(stats[0])?
+        if v.limit > 0 { count = std.num.min(count,v.limit) }
+        if !pos.live {
+            pos.index = number(stats[1])?
+            if pos.index >= count || stats[2] == "0" { pos.live = true }
+        }
+    } else {
+        rows = room_rows(root,v)?
+        count = rows.len()
+        if !pos.live {
+            for i in 0..count { if rows[i].key == pos.key { pos.index = i } }
+        }
+    }
+    if pos.live { pos.index = 0 }
+    let last = std.num.max(1,count) - 1
+    pos.index = moved(pos.index,action,page,last)
+    if action == 328 { pos.live = true }
+    if pos.index != 0 { pos.live = false }
+    let start = std.num.max(pos.index + 1,page) - page
+    let end = std.num.min(count,start + page)
+    if history {
+        if end > start { rows = event_rows(v,start,end-start)? }
+        commit(REG)?
+    } else { rows = rows.slice(start,end) }
+    if pos.index - start < rows.len() {
+        let r = rows[pos.index-start]
+        pos.key = r.key.clone()
+        if action == 13 || action == 10 {
+            pos.frozen = pretty_row(r)
+            pos.live = false
+            pos.scroll = 0
+        }
+    }
+    rows
+}
+
+fn watch_frame(root: str, v: View, mut pos: WatchPosition, action: i32, height: u64, width: u64) -> str
+    needs { Registry, Native, Git, Terminal, std.sys.Clock } fails { Fault } {
+    let page = std.num.max(6,height) - 5
+    let name = if v.verb == "history" { "HISTORY" } else { "STATUS" }
+    let rows: Vec<ViewRow> = []
+    let open = pos.frozen != ""
+    if open && (action == 13 || action == 10 || action == 27) {
+        pos.frozen = ""
+        rows = watch_rows(root,v,mut pos,0,page)?
+    } else if !open { rows = watch_rows(root,v,mut pos,action,page)? }
+    let text = ""
+    if pos.frozen != "" {
+        let lines = pos.frozen.lines()
+        let visible = page + 1
+        let last = std.num.max(lines.len(),visible) - visible
+        pos.scroll = std.num.min(last,moved(pos.scroll,action,visible,last))
+        text = "$name DETAILS"
+        let end = std.num.min(lines.len(),pos.scroll + visible)
+        for i in pos.scroll..end {
+            text.push("\n")
+            text.push(view_cell(lines[i],width,false))
+        }
+    } else {
+        let mode = if pos.live { "LIVE" } else { "BROWSING" }
+        let details = if v.details { "on" } else { "off" }
+        let fast = if v.fast { " GIT UNCHECKED" } else { "" }
+        text = "$name  $mode$fast  details $details  ${safe_line(v.zone)}\n${table_view(v,rows,pos.key)}"
+        if v.verb == "status" && rows.len() + 5 < page {
+            let recent = View { verb: "history", watch: true, repo: v.repo.clone(), room: v.room.clone(), multi: v.multi, zone: v.zone.clone(), width: v.width, color: v.color }
+            let events = event_rows(recent,0,page-rows.len()-5)?
+            text.push("\nRECENT HISTORY\n${table_view(recent,events,"")}")
+        }
+    }
+    let at = view_time("${now_ms()}")
+    "${ESC_VIEW}[H${ESC_VIEW}[2J$text\nUpdated $at   Enter details   d events   l live   q quit"
+}
+
+fn restore_watch() needs { Terminal, std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("\x1b[0m\x1b[?25h\x1b[?7h\x1b[?1049l")
+    Terminal.restore()
+}
+
+fn watch_view(root: str, options: View) -> str needs { Registry, Native, Git, Terminal, std.sys.Clock, std.sys.Stdio } fails { Fault } {
+    let v = options.clone()
+    let pos = WatchPosition {}
+    if Terminal.raw() == 0 { fail view_usage("Cannot prepare the terminal.") }
+    defer restore_watch()
+    output_view("\x1b[?1049h\x1b[?25l\x1b[?7l")?
+    let action: i32 = 0
+    loop {
+        let h = Terminal.dimension(1)
+        let w = Terminal.dimension(0)
+        let frame = try { watch_frame(root,v,mut pos,action,h,w)? } catch {
+            Fault { code: "storage_error", .. } => fail Fault { status: 1, code: "storage_error", message: "Cannot refresh SQLite view." }
+            err => fail err
+        }
+        output_view(frame)?
+        action = watch_key(v.interval,h,w)
+        match action {
+            113 => break
+            -1 | 3 => fail Fault { status: 130, code: "", message: "" }
+            108 => pos = WatchPosition {}
+            100 if pos.frozen == "" => v.details = !v.details,
+            _ => {}
+        }
+    }
+    fail Fault { status: 0, code: "", message: "" }
+}

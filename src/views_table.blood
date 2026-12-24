@@ -1,0 +1,162 @@
+namespace inn
+
+fn unsafe_control(c: u32) -> bool {
+    c < 32 || (c >= 127 && c <= 159) || (c >= 8232 && c <= 8238) ||
+        (c >= 8294 && c <= 8297) || c == 8206 || c == 8207 || c == 1564
+}
+
+fn safe_line(text: str) -> str {
+    let line = ""
+    for c in text.chars() { line.push(if unsafe_control(c) { " " } else { std.text.from_scalar(c) }) }
+    line
+}
+
+fn pretty_row(row: ViewRow) -> str {
+    let pretty = std.json.format_pretty_with(row.json,std.json.PrettyOptions { indent: 4 }) ?? row.json.clone()
+    let lines: Vec<str> = []
+    for line in pretty.lines() { lines.push(safe_line(line)) }
+    std.text.join(lines,"\n")
+}
+
+// Clip by cells, keeping combining marks and joined emoji with their base.
+fn view_cell(value: str, span: u64, pad: bool) -> str needs { Terminal } {
+    if span == 0 { return "" }
+    let text = ""
+    let width: u64 = 0
+    let previous: u64 = 0
+    let boundary: u64 = 0
+    let joined = false
+    for ch in safe_line(value).chars() {
+        let w = Terminal.cells(ch)
+        let size: u64 = if w <= 0 || joined { 0 } else { w.to_u64() }
+        joined = ch == 8205
+        if width + size > span {
+            if width == span { text = text[0..boundary].clone(); width = previous }
+            text.push("…")
+            width += 1
+            break
+        }
+        if size > 0 { previous = width; boundary = text.len() }
+        text.push(std.text.from_scalar(ch))
+        width += size
+    }
+    if pad {
+        while width < span { text.push(" "); width += 1 }
+        text.push("  ")
+    }
+    text
+}
+
+struct Columns {
+    room: u64 = 10, repo: u64 = 0, state: u64 = 11, branch: u64 = 0,
+    owner: u64 = 0, task: u64 = 0, time: bool = false,
+}
+
+fn columns(v: View) -> Columns needs { Terminal } {
+    let w = std.num.max(40,std.num.min(v.width,Terminal.dimension(0)))
+    let c = Columns { time: w >= 100 }
+    let used: u64 = 2
+    if v.multi {
+        c.repo = if w >= 100 { 14 } else if w >= 52 { 10 } else { 7 }
+        used += c.repo + 2
+        if w < 44 { c.room = 8 }
+    }
+    if w >= (if v.multi { 116 } else { 100 }) {
+        c.room = 16; c.state = 15; c.branch = 16; c.owner = 12
+    } else if w >= (if v.multi { 80 } else { 70 }) {
+        c.room = 13; c.branch = 12; c.owner = 9
+    } else if w >= (if v.multi { 64 } else { 52 }) { c.owner = 9 }
+    used += c.room + c.state + 4
+    if c.branch > 0 { used += c.branch + 2 }
+    if c.owner > 0 { used += c.owner + 2 }
+    if c.time { used += 16 }
+    c.task = std.num.max(w, used + 1) - used
+    c
+}
+
+fn view_time(ms: str) -> str needs { Terminal } {
+    if ms == "" { return "-" }
+    let b: Vec<u8> = []
+    for _ in 0..15 { b.push(0) }
+    if Terminal.stamp(number(ms) ?? 0, mut b.items.slice_mut(0,15)) == 0 { return "-" }
+    std.text.from_utf8(b.slice(0,14)) ?? "-"
+}
+
+const ESC_VIEW: str = "\x1b"
+
+fn tint(text: str, code: str, enabled: bool) -> str {
+    if enabled { "${ESC_VIEW}[${code}m$text${ESC_VIEW}[0m" } else { text.clone() }
+}
+
+fn display_row(v: View, c: Columns, r: ViewRow, selected: bool, header: bool) -> str needs { Terminal } {
+    let line = tint(if selected { "> " } else { "  " },"96",v.color && !header)
+    line.push(view_cell(r.room,c.room,true))
+    line.push(view_cell(r.repo,c.repo,true))
+    let state = r.state.clone()
+    let code = match r.state {
+        "free" | "released" => "32"
+        "claimed" => "95"
+        "blocked" | "unavailable" => "91"
+        _ => "33"
+    }
+    if r.stale { state.push("*"); code = "33" }
+    line.push(tint(view_cell(state,c.state,true),code,v.color && !header))
+    let ref = "${r.branch_name}${r.tracking}"
+    if !header {
+        if v.fast { ref = "unchecked" }
+        if v.verb == "history" { ref = "#${r.key}" }
+    }
+    line.push(view_cell(ref,c.branch,true))
+    line.push(view_cell(if r.owner == "" { "-" } else { r.owner.clone() },c.owner,true))
+    let task = r.task.clone()
+    if r.note == "unverified_session" { task = "Unverified session" }
+    else if r.state == "unavailable" { task = r.note.clone() }
+    else if r.state == "blocked" && r.reason != "" { task = r.reason.clone() }
+    if task == "" { task = "-" }
+    line.push(view_cell(task,c.task,c.time))
+    if c.time {
+        let zone = if v.zone == "UTC" { " (UTC)" } else { "" }
+        let stamp = if header { if v.verb == "history" { "Time$zone" } else { "Active$zone" } } else { view_time(r.ms) }
+        line.push(view_cell(stamp,14,false))
+    }
+    tint(line,"96",v.color && header)
+}
+
+fn single_room(r: ViewRow) -> str {
+    let state = if r.stale { "${r.state} (stale heartbeat)" } else { r.state.clone() }
+    let lines: Vec<str> = [safe_line("${r.room}  ${r.repo}  $state  ${r.branch_name}"),safe_line(r.path)]
+    if r.task != "" { lines.push("Task  ${safe_line(r.task)}") }
+    let reason = if r.note == "" { r.reason.clone() } else { r.note.clone() }
+    if reason != "" && !(reason == "wrong_branch" && r.state == "claimed") {
+        lines.push("Reason  ${safe_line(reason.replace("_"," "))}")
+        for line in r.changes.lines() { lines.push(safe_line(line)) }
+        if reason == "unverified_session" {
+            lines.push("This room stays booked. Verify ownership and the original session before continuing.")
+        } else if r.state == "blocked" {
+            lines.push("The room is still booked. Resolve the cause and confirm Git has stopped before the owner runs git blood retry.")
+        } else if reason == "dirty_checkout" && r.state == "unavailable" {
+            lines.push("Preserve the changes before making this room available.")
+        } else if reason == "dirty_checkout" {
+            lines.push("Save the changes on a task branch before returning the room.")
+        }
+    }
+    std.text.join(lines,"\n")
+}
+
+fn table_view(v: View, rows: Vec<ViewRow>, key: str) -> str needs { Terminal } {
+    if !v.watch && v.verb == "status" && v.room != "" && !rows.is_empty() { return single_room(rows[0]) }
+    let c = columns(v)
+    let history = v.verb == "history"
+    let header = ViewRow { json: "", key: "", room: "Room", repo: "Repo", state: if history { "Event" } else { "State" },
+        owner: "Owner", task: if history { "Task" } else { "Task / note" }, ms: "", branch_name: if history { "Sequence" } else { "Branch  +/-" } }
+    let lines: Vec<str> = []
+    if v.fast && !v.watch { lines.push("  Reservations only. Git unchecked.") }
+    if c.time && v.zone != "UTC" { lines.push("  ${safe_line(v.zone)}") }
+    lines.push(display_row(v,c,header,false,true))
+    if rows.is_empty() { lines.push("  No matching entries") }
+    for r in rows { lines.push(display_row(v,c,r,key == r.key,false)) }
+    if v.details && !v.watch {
+        for r in rows { lines.push(""); lines.push(pretty_row(r)) }
+    }
+    std.text.join(lines,"\n")
+}

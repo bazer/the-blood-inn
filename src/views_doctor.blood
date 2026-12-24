@@ -1,0 +1,143 @@
+namespace inn
+
+fn guide_view(root: str, v: View) -> str needs { Registry } fails { Fault } {
+    let repo = choose_repo(v.repo)?
+    if !safe_name(repo) || !root.starts_with("/") { fail invalid_pool() }
+    let combined = "$root $repo"
+    for ch in combined.chars() {
+        if unsafe_control(ch) { fail view_usage("Control characters cannot be used in a guide.") }
+    }
+    let fence = "`"
+    while combined.contains(fence) { fence.push("`") }
+    let path = root.replace("'","'\\''")
+    let target = repo.clone()
+    for ch in repo.chars() {
+        if !(ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122 || ch >= 48 && ch <= 57 || ch == 46 || ch == 45 || ch == 95) {
+            target = "'${repo.replace("'","'\\''")}'"
+            break
+        }
+    }
+    let cli = "${fence}git blood --pool '$path'"
+    let lines: Vec<str> = [
+        "# Working with The Blood Inn",
+        "1. Use one stable, unique session per worker across shells. Precedence is `--session NAME`, then `CODEX_THREAD_ID`, then `GIT_INN_SESSION`.",
+        "2. Book a room before editing or building. Run $cli book \"Describe the task\" --repo $target$fence and confirm `claimed`.",
+        "3. Verify your booking with $cli room$fence. Work on a task branch in the directory it prints. A stale booking remains occupied.",
+        "4. Run $cli resume$fence in a fresh shell and periodically to refresh the heartbeat.",
+        "5. To return a room, save your work, check Git status, run $cli leave$fence and confirm `free`.",
+        "6. If booking or return is blocked or interrupted, confirm the previous command and its Git processes have stopped. Fix the cause and run $cli retry$fence with the same session.",
+    ]
+    std.text.join(lines,"\n")
+}
+
+fn probe_writer(slot: i32) needs { Registry } fails { Fault } {
+    begin(slot)?
+    exec_sql(slot,"ROLLBACK",[])?
+}
+
+fn output_view(text: str) needs { std.sys.Stdio } fails { Fault } {
+    if (try std.sys.Stdio.write_out(text)) is .Err { fail Fault { status: 1, code: "output", message: "Cannot write output." } }
+}
+
+fn health_result(ok: bool, result: str) -> str needs { std.sys.Stdio } fails { Fault } {
+    if !ok {
+        output_view("$result\n")?
+        fail Fault { status: 4, code: "", message: "" }
+    }
+    result.clone()
+}
+
+@derive(std.Json)
+struct Health { healthy: bool, issues: Vec<str>, name: str, root: str, database: str, time_zone: str }
+
+fn diagnose_view(root: str, v: View) -> str needs { Registry, Native, Git, Terminal, std.sys.Stdio, std.sys.Clock } fails { Fault } {
+    let issues: Vec<str> = []
+    if scalar(REG,"PRAGMA integrity_check(1)",[])? != "ok" { issues.push("integrity_check") }
+    if scalar(REG,"SELECT count(*) FROM pragma_foreign_key_check",[])? != "0" { issues.push("foreign_key") }
+    for r in room_rows(root,v)? {
+        if r.state == "blocked" { issues.push("${r.room} blocked ${r.reason}") }
+        else if r.note == "unverified_session" || r.state == "unavailable" { issues.push("${r.room} ${r.state} ${r.note}") }
+        else if r.state == "claiming" || r.state == "releasing" { issues.push("${r.room} ${r.state}") }
+        if r.stale { issues.push("${r.room} stale") }
+    }
+    let ok = issues.is_empty()
+    let name = scalar(REG,"SELECT name FROM settings",[])?
+    if v.table {
+        let summary = if ok { "Healthy" } else { "Needs attention" }
+        let text = "${safe_line(name)}  $summary"
+        for issue in issues { text.push("  ${safe_line(issue)}") }
+        return health_result(ok,text)?
+    }
+    health_result(ok,std.json.encode(Health { healthy: ok, issues, name, root: root.clone(), database: "$root/.repo-pool-bend/pool.db", time_zone: v.zone.clone() }))?
+}
+
+@derive(std.Json)
+struct Capability { capability: str, checkout: str, status: str, remedy: str }
+@derive(std.Json)
+struct AccessView { healthy: bool = true, checks: Vec<Capability> }
+
+fn capability(mut result: AccessView, name: str, room: str, status: str, remedy: str) {
+    let issue = status != "ok" && status != "untested"
+    if issue { result.healthy = false }
+    result.checks.push(Capability { capability: name.clone(), checkout: room.clone(), status: status.clone(), remedy: if issue { remedy.clone() } else { "" } })
+}
+
+fn access_status(ok: bool) -> str { if ok { "ok" } else { "unavailable" } }
+
+fn probe_remote(mut result: AccessView, p: Pool, probe: bool) needs { Git } {
+    if !probe || p.sync == "none" {
+        capability(mut result,"remote",p.name,"untested","")
+        return
+    }
+    let source = remote_source(p.path,p.remote) ?? ""
+    if source == "" || digest(source) != p.identity || !transport_source(source) {
+        capability(mut result,"remote",p.name,"unavailable","Verify the registered fetch remote and its identity.")
+        return
+    }
+    let ok = (try Git.run(["ls-remote","--exit-code","--",source.clone(),"refs/heads/${p.base}"],"")).is_ok()
+    capability(mut result,"remote",p.name,access_status(ok),"Check connectivity, noninteractive access and the remote base branch.")
+}
+
+fn sandbox_view(root: str, v: View) -> str needs { Native, Registry, Git, Terminal, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Fault } {
+    let a = AccessView { checks: [] }
+    let session = v.session.clone()
+    if session == "" { session = std.sys.Env.var("CODEX_THREAD_ID") ?? "" }
+    if session == "" { session = std.sys.Env.var("GIT_INN_SESSION") ?? "" }
+    capability(mut a,"session","",access_status(session.trim() != ""),"Supply --session NAME or set CODEX_THREAD_ID or GIT_INN_SESSION.")
+    for tool in ["git","flock"] {
+        let cmd = std.sys.command("/usr/bin/$tool")
+        cmd.args = ["--version"]
+        cmd.env = .Some(["PATH=/usr/bin:/bin","LC_ALL=C"])
+        capability(mut a,tool,"",access_status(try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }),"Check executable access.")
+    }
+    capability(mut a,"discovery","",access_status(root != ""),"Use --pool PATH and check access to the private pool directory.")
+    if root == "" {
+        for name in ["database_write","marker_write","git_local","remote"] { capability(mut a,name,"","untested","") }
+    } else {
+        capability(mut a,"database_write","",access_status((try probe_writer(REG)).is_ok()),"Wait for the current writer to finish and retry.")
+        for p in view_inventory(root,v)? {
+            let tested = try view_marker(p,true)
+            let marker = tested.is_ok()
+            let remedy = match tested {
+                .Err(Fault { code: "busy", .. }) => "Wait for the current writer to finish and retry."
+                _ => "Verify the marker and its pool binding."
+            }
+            capability(mut a,"marker_write",p.name,access_status(marker),remedy)
+            let path = p.path
+            let local = contained(root,path) && Native.dir(path,0) == 1 && Native.dir("$path/.git",0) == 1 &&
+                (Git.run(["-C",path.clone(),"rev-parse","--show-toplevel"],"") ?? "") == path &&
+                (try Git.run(["-C",path.clone(),"--no-optional-locks","ls-files","--stage"],"")).is_ok()
+            capability(mut a,"git_local",p.name,access_status(local),"Verify the independent clone and its path.")
+            probe_remote(mut a,p,v.probe && marker && local)
+        }
+    }
+    if v.table {
+        let lines: Vec<str> = []
+        for c in a.checks {
+            let remedy = if c.remedy == "" { "" } else { " — ${c.remedy}" }
+            lines.push(safe_line("${c.checkout} ${c.capability} ${c.status}$remedy").trim())
+        }
+        return health_result(a.healthy,std.text.join(lines,"\n"))?
+    }
+    health_result(a.healthy,std.json.encode(a))?
+}

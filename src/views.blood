@@ -1,0 +1,146 @@
+namespace inn
+
+extern service Terminal {
+    fn tty(fd: i32) -> i32 = "inn_tty"
+    fn dimension(height: i32) -> u64 = "inn_dimension"
+    fn raw() -> i32 = "inn_raw"
+    fn restore() = "inn_restore"
+    fn key(ms: i32) -> i32 = "inn_key"
+    fn cells(c: u32) -> i32 = "inn_cells"
+    fn zone(name: [u8]) -> i32 = "inn_zone"
+    fn stamp(ms: u64, mut out: [u8]) -> i32 = "inn_stamp"
+}
+
+struct View {
+    verb: str, repo: str = "", room: str = "", owner: str = "", session: str = "",
+    details: bool = false, beats: bool = false, fast: bool = false,
+    sandbox: bool = false, probe: bool = false, stale: u64 = 60,
+    before: str = "", limit: u64 = 30, watch: bool = false, interval: u64 = 3000,
+    table: bool = false, color: bool = false, width: u64 = 512,
+    zone: str = "", multi: bool = false,
+}
+
+fn view_usage(msg: str) -> Fault { Fault { status: 2, code: "usage", message: msg.clone() } }
+
+fn view_count(text: str) -> u64 fails { Fault } {
+    let n = try { number(text)? } catch { _ => fail view_usage("Expected an unsigned integer.") }
+    if n > 4294967295 { fail view_usage("Numeric option out of range.") }
+    n
+}
+
+fn interval_ms(text: str) -> u64 fails { Fault } {
+    for ch in text.chars() { if ch != 46 && (ch < 48 || ch > 57) { fail view_usage("Invalid interval.") } }
+    let parts = text.split(".")
+    let err = view_usage("Expected 0.1 to 3600 seconds with up to three decimal places.")
+    if parts.len() > 2 || text.ends_with(".") { fail err }
+    let ms = view_count("0${parts[0]}")? * 1000
+    if parts.len() == 2 {
+        if parts[1].len() > 3 { fail err }
+        let fraction = "${parts[1]}000"
+        ms += view_count(fraction[0..3])?
+    }
+    if ms < 100 || ms > 3600000 { fail err }
+    ms
+}
+
+fn view_options(args: Vec<str>) -> View needs { Terminal, std.sys.Env } fails { Fault } {
+    let verb = args[0]
+    let v = View { verb: verb.clone() }
+    let list_view = verb == "status" || verb == "history"
+    let flags: Vec<str> = []
+    let i: u64 = 1
+    let color = "auto"
+    let interval = "3"
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if !arg.starts_with("-") {
+            if !list_view || v.room != "" {
+                let suffix = if list_view { " [ROOM]" } else { "" }
+                fail view_usage("Expected git blood $verb$suffix. Run git blood help $verb.")
+            }
+            v.room = arg.clone()
+            continue
+        }
+        if flags.contains(arg) { fail view_usage("Duplicate option.") }
+        flags.push(arg.clone())
+        let value = ""
+        let values: Vec<str> = ["--repo","--owner","--session","--before","--limit","--width","--interval","--stale-minutes","--color"]
+        if values.contains(arg) {
+            if i == args.len() { fail view_usage("Missing option value.") }
+            value = args[i].clone()
+            i += 1
+            if value.trim() == "" || value.starts_with("--") { fail view_usage("Expected a non-empty option value.") }
+        }
+        match arg {
+            "--repo" if verb != "doctor" => v.repo = value.clone(),
+            "--json" if verb != "instructions" => {}
+            "--details" if list_view => v.details = true,
+            "--watch" if list_view => v.watch = true,
+            "--interval" if list_view => interval = value.clone(),
+            "--table" if list_view => v.table = true,
+            "--width" if list_view => {
+                v.width = view_count(value)?
+                if v.width < 40 || v.width > 4096 { fail view_usage("Expected width 40 to 4096.") }
+            }
+            "--color" if list_view => {
+                if value != "auto" && value != "always" && value != "never" { fail view_usage("Unknown color mode.") }
+                color = value.clone()
+            }
+            "--fast" if verb == "status" => v.fast = true,
+            "--stale-minutes" if verb == "status" => {
+                v.stale = view_count(value)?
+                if v.stale == 0 { fail view_usage("--stale-minutes must be positive.") }
+            }
+            "--include-heartbeats" if verb == "history" => v.beats = true,
+            "--owner" if verb == "history" => v.owner = value.clone(),
+            "--limit" if verb == "history" => v.limit = view_count(value)?,
+            "--before" if verb == "history" => {
+                let seq = number(value) ?? 0
+                if seq == 0 || seq > 9223372036854775807 { fail view_usage("Expected a positive SQLite sequence number.") }
+                v.before = "$seq"
+            }
+            "--sandbox" if verb == "doctor" => v.sandbox = true,
+            "--probe-remote" if verb == "doctor" => v.probe = true,
+            "--session" if verb == "doctor" => v.session = value.clone(),
+            _ => fail view_usage("Unsupported option. Run git blood help $verb."),
+        }
+    }
+    if !v.sandbox && (v.probe || v.session != "") { fail view_usage("Use --sandbox with --probe-remote or --session.") }
+    if (v.room != "" && (!safe_name(v.room) || v.room == "auto")) || (v.repo != "" && (!safe_name(v.repo) || v.repo == "auto")) {
+        fail view_usage("Invalid repository or checkout name.")
+    }
+    let json = flags.contains("--json")
+    if (json && (v.table || v.watch)) || (v.watch && v.table) { fail view_usage("Choose one output format.") }
+    let tty = Terminal.tty(1) == 1
+    let dumb = std.sys.Env.var("TERM") == .Some("dumb")
+    if v.watch {
+        if !tty || dumb || Terminal.tty(0) != 1 { fail view_usage("Watch requires an interactive terminal.") }
+        if !flags.contains("--limit") { v.limit = 0 }
+        v.interval = interval_ms(interval)?
+    } else if flags.contains("--interval") { fail view_usage("--interval requires --watch.") }
+    v.table = !json && (tty || v.table || flags.contains("--width") || flags.contains("--color"))
+    v.color = color == "always" || (color == "auto" && tty && !dumb && std.sys.Env.var("NO_COLOR").is_none())
+    v
+}
+
+fn inspect_cli(root: str, args: Vec<str>) -> str needs { Terminal, Native, Registry, Git, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Fault } {
+    let v = view_options(args)?
+    if v.sandbox { return sandbox_view(root,v)? }
+    if v.repo != "" && scalar(REG, "SELECT count(*) FROM repositories WHERE name=?", [v.repo.clone()])? == "0" {
+        fail Fault { status: 2, code: "repo_not_found", message: "Unknown repository." }
+    }
+    v.multi = v.repo == "" && scalar(REG, "SELECT count(*) FROM repositories", [])? != "1"
+    v.zone = scalar(REG, "SELECT time_zone FROM settings", [])?
+    if v.verb == "instructions" { return guide_view(root, v)? }
+    if v.verb == "doctor" { return diagnose_view(root, v)? }
+    if v.table && (v.zone.starts_with("/") || v.zone.starts_with("right/") || v.zone.contains("//") || Terminal.zone(v.zone) != 1) {
+        fail Fault { status: 2, code: "invalid_time_zone", message: "Cannot read the pool time zone." }
+    }
+    if v.watch { return watch_view(root, v)? }
+    let rows = if v.verb == "history" { event_rows(v, 0, v.limit)? } else { room_rows(root, v)? }
+    if v.table { return table_view(v, rows, "") }
+    let result: Vec<str> = []
+    for r in rows { result.push(r.json.clone()) }
+    "[${std.text.join(result, ",")}]"
+}
