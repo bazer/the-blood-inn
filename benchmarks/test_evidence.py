@@ -27,7 +27,12 @@ class EvidenceTests(unittest.TestCase):
             total += lines
         report = evidence.report(json.loads(json.dumps(sample)))
         self.assertIn(f"| Total | {total:,} |", report)
-        self.assertIn("| General proofs | 0 |", report)
+        for proof in evidence.PROOFS:
+            self.assertEqual(set(files[proof]), {"General proofs"})
+        self.assertEqual(set(files["proofs/selector.blood"]), {"Tooling"})
+        self.assertEqual(set(files["proofs/certificate_tests.blood"]), {"Tests"})
+        baseline = evidence.ROOT / "benchmarks/samples/evidence.json"
+        self.assertIn("| General proofs | 0 |", evidence.report(json.loads(baseline.read_text())))
 
     def test_boundary_and_generated_files(self):
         lines = ['namespace inn', '', 'test "case" {', '}']

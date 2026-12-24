@@ -211,9 +211,20 @@ the full suite passes and compatibility claims match the recorded evidence.
   recovery, return, rebooking and an obsolete completion. Break state
   and output separately, then check all seven two-room assignments.
 
-Run `make formal` to repeat these checks. The experiments leave general
-proofs over unbounded inputs and the connection between pure room
-selection and the SQL scan open.
+## 10. Prove selection for arbitrary finite lists
+
+- [x] [Check the induction certificate](docs/selection-proof.md) for
+  skipping unavailable prefixes, selecting the first ready free room
+  and exhausting the list. Include the whole decision and event.
+- [x] Translate a closed subset of the compiler-reported selector and its
+  helpers. Reject faulty certificates, changes to decisions and control
+  flow, and unsupported loop shapes.
+- [x] Exercise the real function on mixed inputs and check the list lemma
+  independently in [Lean](proofs/Selection.lean).
+
+Run `make induction` for the Blood proof or `make formal` for stages 8–10.
+Lean is optional. Relating the pure selector to the CLI's SQL scan,
+locks and Git observations remains open.
 
 [inn]: https://github.com/bazer/the-git-inn/tree/831357f7cad778ad6e586af0617261400cd78b6c
 [cinch]: https://github.com/bazer/the-cinch-inn/tree/v0.1.0

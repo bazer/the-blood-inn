@@ -1,0 +1,102 @@
+namespace proof
+
+// Free symbols for data the accepted program can only copy. Distinct
+// symbols must agree syntactically even if concrete values can coincide.
+@derive(Copy, Eq)
+pub enum Lease { Incoming, Previous }
+
+@derive(Copy, Eq)
+pub enum Atom { Name, Now, Started, Updated }
+
+@derive(Copy)
+pub struct Blank { id: bool, owner: bool, token: bool, task: bool }
+
+@derive(Copy, Eq)
+pub enum Head { Occupied, Invalid, Unready, Ready }
+
+@derive(Copy, Eq)
+pub enum Rule { InductOnTail, ReturnInvalid, ReturnHead }
+
+@derive(Copy)
+pub struct Clause { head: Head, rule: Rule }
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { Proved, BadBase, MissingCase, DuplicateCase, BadRule, BadDecision, BadStep }
+
+priv fn classify(phase: Phase, ready: bool, blank: Blank) -> Head {
+    if phase != Phase.Free { return .Occupied }
+    if blank.id || blank.owner || blank.token || blank.task { return .Invalid }
+    if ready { return .Ready }
+    .Unready
+}
+
+priv fn expected(head: Head, room: Room) -> Decision {
+    let reason: Reason = match head {
+        .Occupied => Reason.Reserved,
+        .Invalid => .InvalidLease,
+        .Unready => .NotReady,
+        .Ready => .Ok,
+    }
+    if head == Head.Ready {
+        let next = Room { phase: .Claiming, lease: .Incoming, started: .Now, updated: .Now }
+        return Decision { next, event: .ClaimStarted, reason }
+    }
+    Decision { next: room.clone(), event: .None, reason }
+}
+
+// Induction on the remaining list. Tail denotes the *same* scan at
+// the proper sublist, with no change of lease, time or other state.
+// Only this rule may discharge a recursive goal. Neither exit uses it.
+priv fn discharge(rule: Rule, head: Head, want: Decision, actual: Step) -> Verdict {
+    match rule {
+        .InductOnTail => {
+            if !(head is .Occupied | .Unready) { return .BadRule }
+            if actual != Step.Tail { return .BadStep }
+        },
+        .ReturnInvalid => {
+            if head != Head.Invalid { return .BadRule }
+            if actual != Step.Stopped(Reason.InvalidLease) { return .BadStep }
+        },
+        .ReturnHead => {
+            if head != Head.Ready { return .BadRule }
+            let selected = Step.Selected { name: .Name, decision: want.clone() }
+            if actual != selected { return .BadStep }
+        },
+    }
+    .Proved
+}
+
+priv fn check_head(clauses: [Clause], phase: Phase, ready: bool, blank: Blank) -> Verdict {
+    let head = classify(phase, ready, blank)
+    let room = Room { phase, lease: .Previous, started: .Started, updated: .Updated }
+    let want = expected(head, room)
+    if start_claim(room, .Incoming, ready, .Now, blank) != want { return .BadDecision }
+    let c = Candidate { name: .Name, room, ready }
+    let actual = step(c, .Incoming, .Now, blank)
+    let result = Verdict.MissingCase
+    for clause in clauses {
+        if clause.head == head {
+            if result != Verdict.MissingCase { return .DuplicateCase }
+            result = discharge(clause.rule, head, want, actual)
+        }
+    }
+    result
+}
+
+pub fn check(base: Step, clauses: [Clause]) -> Verdict {
+    if base != Step.NoCheckout || empty() != base { return .BadBase }
+    // Complete partition of every predicate the lowering admits.
+    for phase in [Phase.Free, Phase.Claiming, Phase.Claimed, Phase.Releasing, Phase.BlockedClaim, Phase.BlockedRelease] {
+        for ready in [false, true] {
+            for mask in 0..16 {
+                let blank = Blank {
+                    id: (mask & 1) != 0, owner: (mask & 2) != 0,
+                    token: (mask & 4) != 0, task: (mask & 8) != 0,
+                }
+                let result = check_head(clauses, phase, ready, blank)
+                if result != Verdict.Proved { return result }
+            }
+        }
+    }
+    .Proved
+}

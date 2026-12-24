@@ -17,11 +17,11 @@ assumptions and replay command. Use the following evidence labels.
   separately as **failed** until a regression test passes.
 
 Runtime contracts check individual calls. A sampled run, a capped search or
-an unknown verdict cannot establish a general theorem. For example, testing
-lists up to 100 rooms leaves the unbounded induction claim open. Preserve
-that distinction when summarizing coverage.
+an unknown verdict cannot establish a general theorem. The generated
+tests with up to 100 unavailable rooms and the separate induction
+argument below provide different evidence.
 
-## Further evidence from stages 8 and 9
+## Further evidence from stages 8–10
 
 The table below keeps the original 43 named tests as a baseline. The
 following results have different scopes. Run `make formal` to check them.
@@ -33,6 +33,12 @@ following results have different scopes. Run `make formal` to check them.
 | [Repeat booking](docs/saved-booking.md) | All 24 helper inputs and a compiler-reported definition check | The caller argument depends on the reviewed control flow |
 | [One-room decisions](docs/refinement.md) | Model-checked against the domain using exact exploration and snapshot refinement | Two allocations and a finite set of identities, times and actions |
 | [Two ready rooms](docs/refinement.md#two-rooms-and-limits) | Tested all seven consistent assignments of Alice and Bob | Fixed inventory and a single booking or return per example |
+| [Ordered selection](docs/selection-proof.md) | **Proved** for the pure selector under the documented translation and iteration assumptions | Valid lease, fixed time, arbitrary finite input. The CLI scans SQLite separately |
+
+This general result covers `auto_skips_unavailable`, `auto_exhausted`
+and `auto_stops_at_first_ready`. Run `make induction` to check the
+certificate and its link to the current Blood source. The optional
+[Lean lemma](proofs/Selection.lean) assumes the three local equations.
 
 ## Reservation rules (24)
 

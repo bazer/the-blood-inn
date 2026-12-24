@@ -1,0 +1,53 @@
+namespace inn
+
+priv fn expected_claim(name: str, lease: Lease) -> Selection {
+    let next = Room { phase: .Claiming, lease: lease.clone(), started: 83, updated: 83 }
+    Selection.Selected { name: name.clone(), decision: Decision { next, event: .ClaimStarted, reason: .Ok } }
+}
+
+priv fn check_heads(lease: Lease, valid: bool) {
+    for phase in [Phase.Free, Phase.Claiming, Phase.Claimed, Phase.Releasing, Phase.BlockedClaim, Phase.BlockedRelease] {
+        for ready in [false, true] {
+            let room = if phase == Phase.Free { free_room() } else { held(phase) }
+            let head = Candidate { name: "head", room, ready }
+            let tail = Candidate { name: "tail", room: free_room(), ready: true }
+            let wins = phase == Phase.Free && ready && valid
+            let alone = if phase == Phase.Free && !valid { Selection.Stopped(Reason.InvalidLease) }
+                else if wins { expected_claim("head", lease) }
+                else { Selection.NoCheckout }
+            let both = if !valid { Selection.Stopped(Reason.InvalidLease) }
+                else if wins { expected_claim("head", lease) }
+                else { expected_claim("tail", lease) }
+            assert select_room([head.clone()], lease, 83) == alone
+            assert select_room([head, tail], lease, 83) == both
+        }
+    }
+}
+
+test "selection_head_and_suffix" {
+    for id in ["", " \t", "id"] {
+        for owner in ["", " \t", "owner"] {
+            for token in ["", " \t", "token"] {
+                for task in ["", " \t", " task "] {
+                    let valid = id == "id" && owner == "owner" && token == "token" && task == " task "
+                    let lease = Lease { id: id.clone(), owner: owner.clone(), token: token.clone(), task: task.clone() }
+                    check_heads(lease, valid)
+                }
+            }
+        }
+    }
+}
+
+test "selection_long_prefix" {
+    let rooms = Vec<Candidate>.new()
+    let lease = Lease { id: "fresh", ..example_lease() }
+    assert select_room(rooms, lease, 83) == Selection.NoCheckout
+    for i in 0..1024 {
+        let room = if i % 3 == 0 { free_room() } else { held(phases()[i % 5]) }
+        rooms.push(Candidate { name: "skip-$i", room, ready: i % 3 == 1 })
+    }
+    assert select_room(rooms, lease, 83) == Selection.NoCheckout
+    rooms.push(winner())
+    rooms.push(Candidate { name: "later", room: free_room(), ready: true })
+    assert select_room(rooms, lease, 83) == expected_claim("winner", lease)
+}

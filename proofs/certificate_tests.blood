@@ -1,0 +1,27 @@
+namespace proof
+
+test "reject_false_base" {
+    assert check(.Stopped(Reason.InvalidLease), cases()) == Verdict.BadBase
+}
+
+test "reject_missing_branch" {
+    let rules = cases()
+    assert check(.NoCheckout, rules[..3]) == Verdict.MissingCase
+}
+
+test "reject_duplicate_branch" {
+    let rules = cases()
+    assert check(.NoCheckout, [rules[0], rules[1], rules[2], rules[3], rules[3]]) == Verdict.DuplicateCase
+}
+
+test "reject_missing_induction" {
+    let rules = cases()
+    let no_step = Clause { head: .Unready, rule: .ReturnHead }
+    assert check(.NoCheckout, [rules[0], rules[1], no_step, rules[3]]) == Verdict.BadRule
+}
+
+test "reject_induction_past_winner" {
+    let rules = cases()
+    let skip = Clause { head: .Ready, rule: .InductOnTail }
+    assert check(.NoCheckout, [rules[0], rules[1], rules[2], skip]) == Verdict.BadRule
+}

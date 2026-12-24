@@ -101,6 +101,7 @@ two-room check examines individual operations from each assignment.
 It assumes a stable ordered list for `select_room`. The running CLI's
 [SQL scan and locking](../src/booking.blood#L79-L110), arbitrary strings,
 longer histories and concurrent persistence remain separate questions.
-The tests establish no general induction theorem. See the [earlier
-concurrency models](models.md) for conditional progress and the
-[process tests](recovery.md) for crash recovery.
+[Stage 10](selection-proof.md) treats the pure selector on arbitrary
+finite lists separately. See the [earlier concurrency models](models.md)
+for conditional progress and the [process tests](recovery.md) for crash
+recovery.

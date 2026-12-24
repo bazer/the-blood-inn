@@ -34,11 +34,12 @@ blood test -k domain_auto --seeds 0:101
 
 The first two runs cover 44 tests each, including seeds 0 through 7 for
 selection. The third runs 303 native cases. Replay a particular list with
-`blood test -k domain_auto --seed 100`. These are finite samples. General
-proofs, arbitrary list lengths, real probe fidelity, storage atomicity and
-public credential omission remain separate obligations. In particular,
-a projection test alone cannot rule out token leaks in CLI output, history,
-tables or diagnostics.
+`blood test -k domain_auto --seed 100`. These are finite samples.
+[Stage 10](selection-proof.md) gives a separate induction argument over
+all finite lists for the pure selector. Real probe fidelity, storage
+atomicity and public credential omission remain separate obligations.
+A projection test alone cannot rule out token leaks in CLI output,
+history, tables or diagnostics.
 
 ### Reservation (24)
 
