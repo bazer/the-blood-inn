@@ -5,40 +5,117 @@ service Git {
     fn run(argv: Vec<str>, lock: str) -> str fails { Fault }
 }
 
-layer LocalGit: Git needs { std.sys.Process, std.sys.Fs } {
+priv fn git_failure() -> Fault {
+    fault("git_error", "Git command failed.")
+}
+
+priv fn git_env(source: str) -> Vec<str> needs { std.sys.Env } fails { Fault } {
+    let protocol = transport_protocol(source)
+    if source != "" {
+        if !transport_source(source) { fail git_failure() }
+        let allowed = std.sys.Env.var("GIT_ALLOW_PROTOCOL") ?? protocol.clone()
+        if !allowed.split(":").contains(protocol) { fail git_failure() }
+    }
+    let env: Vec<str> = ["PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "GIT_OPTIONAL_LOCKS=0",
+        "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=$protocol"]
+    if protocol == "http" || protocol == "https" {
+        // URL-specific settings can override generic -c options.
+        env.push("GIT_CONFIG_COUNT=4")
+        env.push("GIT_CONFIG_KEY_0=http.$source.sslVerify")
+        env.push("GIT_CONFIG_VALUE_0=true")
+        env.push("GIT_CONFIG_KEY_1=http.$source.followRedirects")
+        env.push("GIT_CONFIG_VALUE_1=false")
+        env.push("GIT_CONFIG_KEY_2=http.$source.extraHeader")
+        env.push("GIT_CONFIG_VALUE_2=")
+        env.push("GIT_CONFIG_KEY_3=credential.helper")
+        env.push("GIT_CONFIG_VALUE_3=")
+        if protocol == "https" {
+            let trust = std.sys.Env.var("GIT_SSL_CAINFO") ?? ""
+            if trust.starts_with("/") { env.push("GIT_SSL_CAINFO=$trust") }
+        }
+    }
+    if protocol == "ssh" {
+        let agent = std.sys.Env.var("SSH_AUTH_SOCK") ?? ""
+        if agent.starts_with("/") { env.push("SSH_AUTH_SOCK=$agent") }
+        let root = std.sys.Env.var("BLOOD_INN_TEST_ROOT") ?? ""
+        env.push("HOME=$root")
+        env.push("GIT_SSH_VARIANT=ssh")
+        env.push("SSH_ASKPASS=/bin/false")
+        env.push("GIT_SSH_COMMAND=/usr/bin/ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ForwardAgent=no -o ClearAllForwardings=yes -o IdentityFile=none -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile=\"$$HOME/.ssh/known_hosts\"")
+    }
+    env
+}
+
+layer LocalGit: Git needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     fn ongoing(path: str) -> bool fails { Fault } {
-        for entry in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-apply", "rebase-merge", "sequencer", "index.lock"] {
-            if std.sys.Fs.exists("$path/.git/$entry") ?? true { return true }
+        let .Ok(entries) = try std.sys.Fs.list("$path/.git") else { return true }
+        let states: Vec<str> = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "BISECT_START", "rebase-apply", "rebase-merge", "sequencer"]
+        for entry in entries {
+            if entry.name.ends_with(".lock") || states.contains(entry.name) { return true }
         }
         false
     }
 
     fn run(argv: Vec<str>, lock: str) -> str fails { Fault } {
-        // Keep the lock in the Git process itself, even if the CLI dies.
-        let cmd = std.sys.command(if lock == "" { "/usr/bin/git" } else { "/usr/bin/flock" })
-        cmd.env = .Some(["PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file"])
-        if lock != "" {
-            cmd.args = ["-n", "-F", lock.clone(), "/usr/bin/git"]
+        // Hold the marker in both the timeout supervisor and Git across a client crash.
+        let cmd = std.sys.command(if lock == "" { "/usr/bin/timeout" } else { "/usr/bin/flock" })
+        if lock != "" { cmd.args = ["-n", "-F", lock.clone(), "/usr/bin/timeout"] }
+        let source = ""
+        let first = 0u64
+        let external = argv[0] == "clone" || argv[0] == "ls-remote"
+        if external {
+            let i = 1u64
+            while i < argv.len() && argv[i] != "--" { i += 1 }
+            if i + 1 >= argv.len() { fail git_failure() }
+            source = argv[i+1].clone()
         }
-        for arg in argv { cmd.args.push(arg.clone()) }
-        let out = try { std.sys.Process.run(cmd)? } catch { _ => fail fault("git_error", "Local Git command failed.") }
-        out.stdout.trim()
+        // Fetch carries its verified effective URL separately from Git's remote name.
+        if argv[0] == ":fetch" {
+            source = argv[1].clone()
+            first = 2
+        }
+        cmd.env = .Some(git_env(source)?)
+        cmd.args.push("--kill-after=1s")
+        cmd.args.push(if source == "" { "15s" } else { "120s" })
+        if argv[0] == ":resolve" {
+            cmd.args.push("/usr/bin/realpath")
+            cmd.args.push("-m")
+            cmd.args.push("--")
+            first = 1
+        } else {
+            cmd.args.push("/usr/bin/git")
+            if external {
+                cmd.args.push("-C")
+                cmd.args.push("/")
+            }
+        }
+        while first < argv.len() {
+            cmd.args.push(argv[first].clone())
+            first += 1
+        }
+        let out = try { std.sys.Process.run(cmd)? } catch { _ => fail git_failure() }
+        // Strip a single record terminator. Keep whitespace and duplicate configuration.
+        if out.stdout.ends_with("\n") { return out.stdout[0..out.stdout.len()-1].clone() }
+        out.stdout.clone()
     }
 }
 
 fn branch(path: str) -> str needs { Git } fails { Fault } {
-    Git.run(["-C", path.clone(), "symbolic-ref", "--short", "HEAD"], "")?
+    let name = Git.run(["-C", path.clone(), "symbolic-ref", "--quiet", "HEAD"], "")?
+    if !name.starts_with("refs/heads/") { fail git_failure() }
+    name[11..name.len()].clone()
 }
 
 fn git_head(path: str) -> str needs { Git } fails { Fault } {
-    Git.run(["-C", path.clone(), "rev-parse", "--verify", "HEAD"], "")?
+    Git.run(["-C", path.clone(), "rev-parse", "--verify", "HEAD^{commit}"], "")?
 }
 
 fn clean(path: str) -> bool needs { Git } fails { Fault } {
     Git.run(["-C", path.clone(), "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"], "")? == ""
 }
 
-struct Work { head: str = "", error: str = "" }
+struct Work { head: str = "", error: str = "", pulled: bool = false }
 
 fn inspect_room(path: str, allow_topic: bool) -> str needs { Git } fails { Fault } {
     if Git.run(["-C", path.clone(), "rev-parse", "--show-toplevel"], "")? != path { return "wrong_checkout" }
@@ -48,15 +125,4 @@ fn inspect_room(path: str, allow_topic: bool) -> str needs { Git } fails { Fault
     if current == "" { return "detached_head" }
     if !allow_topic && current != "main" { return "wrong_branch" }
     ""
-}
-
-fn perform(path: str, marker: str, releasing: bool) -> Work needs { Git } fails { Fault } {
-    let before = inspect_room(path, releasing)?
-    if before != "" { return Work { error: before.clone() } }
-    if releasing && branch(path)? != "main" {
-        let _ = Git.run(["-C", path.clone(), "switch", "--no-overwrite-ignore", "--no-guess", "main"], marker)?
-        let after = inspect_room(path, false)?
-        if after != "" { return Work { error: after.clone() } }
-    }
-    Work { head: git_head(path)? }
 }
