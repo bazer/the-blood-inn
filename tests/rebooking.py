@@ -14,6 +14,7 @@ from compare import BASE, Fixture, require
 
 sys.path.insert(0, str(BASE / "scripts"))
 from blood_query import blood
+from check_tests import require_complete
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,12 @@ def main():
             shutil.copytree(BASE / directory, root / directory)
         (root / "src/capture_tests.blood").write_text("\n".join(generate(steps, stale)))
         run = blood(root, "test", "inn", "-k", "rebooking")
-        require(run["executed"] == run["passed"] == 9 and not run["cached"], "expected nine fresh passes")
+        require(len(steps) == 14, "expected 14 recovery steps")
+        require_complete(run, {"inn.rebooking " + name for name in (
+            "observed recovery", "injected stale rejection", "reject old success",
+            "reject changed replay", "reject double win", "reject reused identity",
+            "reject pending before start", "reject pending before return",
+            "uses one pool for two competing rooms")})
         print(f"Blood rebooking: {len(steps)} observed steps, injected stale rejection, six negative controls, "
               "two-room check passed")
 

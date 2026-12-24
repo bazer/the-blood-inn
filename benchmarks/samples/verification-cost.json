@@ -1,0 +1,321 @@
+{
+  "host": {
+    "kernel": "7.3.9-1-default",
+    "arch": "x86_64",
+    "cpu": "AMD Ryzen 9 5900X 12-Core Processor",
+    "blood": "blood 0.0.22 (#22a8a91f, store vintage #97d9c993)",
+    "cc": "cc (Debian 16.2.0-9) 16.2.0",
+    "clang": "Debian clang version 21.1.8 (16)",
+    "git": "git version 2.53.0",
+    "python": "3.14.11",
+    "lean": "Lean (version 4.12.0, x86_64-unknown-linux-gnu, commit dc2533473114, Release)"
+  },
+  "trials": [
+    {
+      "revision": "500022e4cd26d7701d167013eab1a975916c42f1",
+      "lines": {
+        "Blood application": 3634,
+        "Native adapters": 306,
+        "Models": 218,
+        "General proofs": 0,
+        "Tests": 3699,
+        "Tooling": 1578,
+        "Completions": 86
+      },
+      "files": [
+        "src/domain.blood",
+        "src/domain_tests.blood"
+      ],
+      "samples": {
+        "clean": {
+          "ms": 10456.7,
+          "rss_kib": 1405044
+        },
+        "repeat": {
+          "ms": 2865.44,
+          "rss_kib": 1088352
+        },
+        "edit": {
+          "ms": 7449.928,
+          "rss_kib": 1417032
+        },
+        "failure": {
+          "ms": 5399.297,
+          "rss_kib": 1155844
+        },
+        "replay": {
+          "ms": 890.781,
+          "rss_kib": 267996
+        }
+      }
+    },
+    {
+      "revision": "1d390a2c2d0a947545eab1d1087b3adb3c2308aa",
+      "lines": {
+        "Blood application": 3634,
+        "Native adapters": 306,
+        "Models": 641,
+        "General proofs": 57,
+        "Tests": 4644,
+        "Tooling": 2238,
+        "Completions": 86
+      },
+      "files": [
+        "src/domain.blood",
+        "src/domain_tests.blood",
+        "src/refinement_tests.blood",
+        "proofs/selector.blood"
+      ],
+      "samples": {
+        "clean": {
+          "ms": 10363.656,
+          "rss_kib": 1377036
+        },
+        "repeat": {
+          "ms": 2997.61,
+          "rss_kib": 1093824
+        },
+        "edit": {
+          "ms": 7924.771,
+          "rss_kib": 1411616
+        },
+        "edited induction": {
+          "ms": 8478.219,
+          "rss_kib": 423884
+        },
+        "failure": {
+          "ms": 5334.987,
+          "rss_kib": 1132464
+        },
+        "replay": {
+          "ms": 874.52,
+          "rss_kib": 273068
+        },
+        "graph failure": {
+          "ms": 1281.579,
+          "rss_kib": 375152
+        },
+        "induction failure": {
+          "ms": 979.573,
+          "rss_kib": 429488
+        },
+        "formal": {
+          "ms": 86825.804,
+          "rss_kib": 1418816
+        },
+        "scan and rebooking": {
+          "ms": 22249.686,
+          "rss_kib": 1290984
+        },
+        "Lean": {
+          "ms": 127.945,
+          "rss_kib": 173352
+        }
+      }
+    },
+    {
+      "revision": "1d390a2c2d0a947545eab1d1087b3adb3c2308aa",
+      "lines": {
+        "Blood application": 3634,
+        "Native adapters": 306,
+        "Models": 641,
+        "General proofs": 57,
+        "Tests": 4644,
+        "Tooling": 2238,
+        "Completions": 86
+      },
+      "files": [
+        "src/domain.blood",
+        "src/domain_tests.blood",
+        "src/refinement_tests.blood",
+        "proofs/selector.blood"
+      ],
+      "samples": {
+        "clean": {
+          "ms": 10617.23,
+          "rss_kib": 1436152
+        },
+        "repeat": {
+          "ms": 2991.75,
+          "rss_kib": 1098004
+        },
+        "edit": {
+          "ms": 7795.785,
+          "rss_kib": 1381544
+        },
+        "edited induction": {
+          "ms": 8576.678,
+          "rss_kib": 436204
+        },
+        "failure": {
+          "ms": 5664.134,
+          "rss_kib": 1185672
+        },
+        "replay": {
+          "ms": 867.262,
+          "rss_kib": 267496
+        },
+        "graph failure": {
+          "ms": 1304.858,
+          "rss_kib": 372580
+        },
+        "induction failure": {
+          "ms": 1010.732,
+          "rss_kib": 428840
+        },
+        "formal": {
+          "ms": 82965.94,
+          "rss_kib": 1414348
+        },
+        "scan and rebooking": {
+          "ms": 21124.096,
+          "rss_kib": 1322852
+        },
+        "Lean": {
+          "ms": 118.881,
+          "rss_kib": 171280
+        }
+      }
+    },
+    {
+      "revision": "500022e4cd26d7701d167013eab1a975916c42f1",
+      "lines": {
+        "Blood application": 3634,
+        "Native adapters": 306,
+        "Models": 218,
+        "General proofs": 0,
+        "Tests": 3699,
+        "Tooling": 1578,
+        "Completions": 86
+      },
+      "files": [
+        "src/domain.blood",
+        "src/domain_tests.blood"
+      ],
+      "samples": {
+        "clean": {
+          "ms": 9890.715,
+          "rss_kib": 1461112
+        },
+        "repeat": {
+          "ms": 2739.89,
+          "rss_kib": 1088252
+        },
+        "edit": {
+          "ms": 7189.863,
+          "rss_kib": 1403432
+        },
+        "failure": {
+          "ms": 5410.652,
+          "rss_kib": 1169724
+        },
+        "replay": {
+          "ms": 825.282,
+          "rss_kib": 266900
+        }
+      }
+    },
+    {
+      "revision": "500022e4cd26d7701d167013eab1a975916c42f1",
+      "lines": {
+        "Blood application": 3634,
+        "Native adapters": 306,
+        "Models": 218,
+        "General proofs": 0,
+        "Tests": 3699,
+        "Tooling": 1578,
+        "Completions": 86
+      },
+      "files": [
+        "src/domain.blood",
+        "src/domain_tests.blood"
+      ],
+      "samples": {
+        "clean": {
+          "ms": 10285.044,
+          "rss_kib": 1419048
+        },
+        "repeat": {
+          "ms": 2866.675,
+          "rss_kib": 1074360
+        },
+        "edit": {
+          "ms": 7662.623,
+          "rss_kib": 1423164
+        },
+        "failure": {
+          "ms": 5449.072,
+          "rss_kib": 1139256
+        },
+        "replay": {
+          "ms": 877.786,
+          "rss_kib": 267768
+        }
+      }
+    },
+    {
+      "revision": "1d390a2c2d0a947545eab1d1087b3adb3c2308aa",
+      "lines": {
+        "Blood application": 3634,
+        "Native adapters": 306,
+        "Models": 641,
+        "General proofs": 57,
+        "Tests": 4644,
+        "Tooling": 2238,
+        "Completions": 86
+      },
+      "files": [
+        "src/domain.blood",
+        "src/domain_tests.blood",
+        "src/refinement_tests.blood",
+        "proofs/selector.blood"
+      ],
+      "samples": {
+        "clean": {
+          "ms": 10793.853,
+          "rss_kib": 1459608
+        },
+        "repeat": {
+          "ms": 3173.214,
+          "rss_kib": 1089680
+        },
+        "edit": {
+          "ms": 7904.914,
+          "rss_kib": 1460148
+        },
+        "edited induction": {
+          "ms": 8709.092,
+          "rss_kib": 424616
+        },
+        "failure": {
+          "ms": 5497.524,
+          "rss_kib": 1184396
+        },
+        "replay": {
+          "ms": 890.716,
+          "rss_kib": 275968
+        },
+        "graph failure": {
+          "ms": 1306.018,
+          "rss_kib": 370920
+        },
+        "induction failure": {
+          "ms": 970.271,
+          "rss_kib": 427560
+        },
+        "formal": {
+          "ms": 88582.196,
+          "rss_kib": 1389492
+        },
+        "scan and rebooking": {
+          "ms": 22820.434,
+          "rss_kib": 1343848
+        },
+        "Lean": {
+          "ms": 126.262,
+          "rss_kib": 172384
+        }
+      }
+    }
+  ]
+}

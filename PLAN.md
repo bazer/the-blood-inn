@@ -242,6 +242,18 @@ Run `make scan rebooking` for the live comparisons and `make test` for
 all checks, including the earlier controls. General equivalence of the
 SQL scan and pure selector remains open.
 
+## 12. Decide what to maintain
+
+- [x] [Map the 43 rules](docs/rule-evidence.md) to precise claims and
+  replay commands. Keep protocol properties and counterexamples separate.
+- [x] Require complete native test runs and exhaustive verdicts for graph
+  and history checks. Check the report and samples offline in CI.
+- [x] [Measure the cost](docs/verification-cost.md) of clean and repeat
+  verification, a rule change and failure replay against 0.1.0.
+- [x] [Compare the claims](docs/verification-comparison.md) with Bend
+  and Cinch. [Decide what to run](docs/stage-12.md) during development,
+  on every pull request and in separate experiments.
+
 [inn]: https://github.com/bazer/the-git-inn/tree/831357f7cad778ad6e586af0617261400cd78b6c
 [cinch]: https://github.com/bazer/the-cinch-inn/tree/v0.1.0
 [blood]: https://github.com/anomalyco/blood

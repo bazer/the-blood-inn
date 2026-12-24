@@ -23,6 +23,9 @@ the first ready free room on any finite list for a valid lease, under
 explicit translation and execution assumptions.
 [Stage 11](docs/stage-11.md) compares that result with live bookings
 and tests what survives a race, a lost reply and a process crash.
+[Stage 12](docs/stage-12.md) maps [all 43 rules](docs/rule-evidence.md)
+to their evidence, measures [verification cost](docs/verification-cost.md)
+and [compares the arguments](docs/verification-comparison.md) with Bend and Cinch.
 
 **Use trusted, disposable fixtures only.** Keep each real pool under a
 single manager. Back up older fixtures offline before inspection. Even
@@ -64,10 +67,11 @@ rollback](docs/release.md) before trying the archive.
 ```sh
 make benchmark-check
 make benchmark-report
+python3 benchmarks/cost_report.py
 ```
 
-These two commands read the saved samples using Python and Make. Neither
-starts a compiler or touches a pool.
+These commands check the saved samples and print the stage 7 comparison
+and stage 12 verification costs offline, using Python and Make.
 
 ## Try a booking
 
@@ -133,7 +137,7 @@ gets human-readable summaries and tables by default.
 | `make cli` | Multi-room selection, concurrent setup, Python import, isolated transports, terminal views, approval and installation |
 | `make schema` | [Schemas 1–5](docs/storage.md), offline restore, migration interruptions, unknown versions and private file checks |
 | `make handoff` | [Live reservations](docs/handoff.md), [interrupted work and locks](docs/handoff-crash.md) across the three pinned clients |
-| `make benchmark-check` | [Saved samples](benchmarks/samples), report and chart consistency, rejected mismatches |
+| `make benchmark-check` | [Saved samples](benchmarks/samples), rule coverage, verification costs, report and chart consistency |
 | `make test-release` | [Archive checks](tests/candidate.py), installation, a booking in each client, removal and reinstallation |
 | `make measure` | [Development cycle](docs/storage.md#reproduction) in disposable copies with a deliberate type error and repair |
 

@@ -90,7 +90,8 @@ priv fn recovery(owner: u16, start: u64, end: u64, answer: Outcome, id: u64, roo
 }
 
 priv fn accepts_recovery(move h: Vec<verify.Call<RecoveryOp>>, two: bool) needs { std.test.Asserts } {
-    verify.spec<RecoveryHistory, Inventory, RecoveryOp>(RecoveryHistory { two }).linearizable(move h, name: "pool")
+    let proof = verify.spec<RecoveryHistory, Inventory, RecoveryOp>(RecoveryHistory { two }).try_linearizable(move h, name: "pool")
+    proof.assert_proved()
 }
 
 priv fn rejects_recovery(move h: Vec<verify.Call<RecoveryOp>>, two: bool) -> bool {
