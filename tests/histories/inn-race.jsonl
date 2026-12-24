@@ -1,0 +1,3 @@
+{"operation": "book", "client": "inn", "session": "bob", "task": "bob", "result": "no_checkout", "reservation_id": null, "begin": 264329510201142, "end": 264329532360645}
+{"operation": "book", "client": "inn", "session": "alice", "task": "alice", "result": "claimed", "reservation_id": "34d1510f3ecb2cbd948affb139789491", "begin": 264329510283913, "end": 264329561195449}
+{"operation": "book", "client": "inn", "session": "alice", "task": "alice", "result": "claimed", "reservation_id": "34d1510f3ecb2cbd948affb139789491", "begin": 264329594301151, "end": 264329610630651}
