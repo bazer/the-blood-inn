@@ -48,6 +48,8 @@ impl verify.Model<Inventory, RecoveryOp> for RecoveryHistory {
         let same = here.owner == a.owner && here.id == a.id
         let next = match a.answer {
             .Start => {
+                // Both rooms in the two-room history are always ready.
+                if a.room == 2 && s.first.owner == 0 { return .None }
                 if here.owner != 0 || other.owner == a.owner || here.id == a.id || other.id == a.id { return .None }
                 RecoverySlot { phase: .Claiming, owner: a.owner, id: a.id, retired: here.id }
             },
@@ -117,6 +119,7 @@ test "rebooking uses one pool for two competing rooms" {
         recovery(1, 1, 5, .Start, 41, 1), recovery(2, 2, 3, .Start, 42, 2),
         recovery(3, 4, 6, .NoCheckout, 0, 0),
     ], true)
+    assert rejects_recovery([recovery(1, 1, 2, .Start, 41, 2)], true)
     assert rejects_recovery([recovery(1, 1, 2, .Start, 41, 1), recovery(1, 3, 4, .Start, 42, 2)], true)
     assert rejects_recovery([recovery(1, 1, 2, .Start, 41, 1), recovery(2, 3, 4, .NoCheckout, 0, 0)], true)
 }

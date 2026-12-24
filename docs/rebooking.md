@@ -1,6 +1,6 @@
 # Recovery across two bookings
 
-After `make setup build`, run `python3 tests/rebooking.py`. The script
+Run `make rebooking` from the repository root. The script
 uses a private temporary home, a local Git remote and a one-room Blood
 fixture. It compiles the existing SQLite pause hook, then checks the
 fresh observations in a temporary copy of the Blood workspace with
@@ -24,10 +24,15 @@ These reads occur without concurrent writers. Distinct reservation IDs
 map to distinct integers. Times are monotonic nanoseconds.
 
 The [sequential specification](../src/rebooking_tests.blood) checks this
-trace first. A separate copy injects a **synthetic** rejection of the
-first claim's delayed result while the second claim is pending. The
-current finish and replay must still work. No old Git process survives
-in this experiment. Six modified prefixes must produce a linearizability
+trace first. A separate copy injects a **synthetic** delayed success
+while the second claim is pending. It calls the real [`complete`](../src/domain.blood#L157-L165)
+with the normalized reservation IDs, the same session, room, task and
+synthetic token, and fixed times. The expected result is `NotOwner`,
+no event and unchanged room and binding. The history must admit this
+rejection followed by the current finish and replay. No old Git process
+survives in this experiment.
+
+Six modified prefixes must produce a linearizability
 violation, including acceptance of the old result, a changed replay ID,
 a second winning start for Bob, reuse of the returned ID and two pending
 observations without their starts. An inconclusive search fails the test.
@@ -35,6 +40,7 @@ observations without their starts. An inconclusive search fails the test.
 A synthetic two-room test shares key zero across rooms. Different
 sessions can start in different rooms, a single session cannot take
 both, and exhaustion requires both rooms to be occupied. The model
-assumes ready rooms and remembers only the preceding generation per
-room. These finite checks establish possible orders for the stated
-observations. They do not prove general crash safety or event uniqueness.
+assumes both rooms are ready and rejects a start in room 2 when room 1
+is free. It remembers only the preceding generation per room.
+These finite checks establish possible orders for the stated observations.
+They do not prove general crash safety or event uniqueness.
