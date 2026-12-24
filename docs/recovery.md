@@ -74,7 +74,7 @@ The registry writer must be available during Git. After the kill, the
 marker SQLite writer must be available while flock still blocks another
 worker. Retry must report `busy` until the Git lock clears.
 
-Both pinned clients passed these scenarios on Linux. Two storage
+Both pinned clients and the Blood client passed these scenarios on Linux. Two storage
 differences can be seen immediately after `pool create SERVER.git 1
 --sync none` in independent private test homes under umask 022.
 

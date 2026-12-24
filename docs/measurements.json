@@ -1,0 +1,80 @@
+{
+  "compiler": "blood 0.0.22 (#22a8a91f, store vintage #97d9c993)",
+  "profile": "dev",
+  "cold_scope": "fresh workspace, HOME and XDG_CACHE_HOME per round, shared toolchain and OS caches",
+  "sequence": [
+    "cold_build",
+    "warm_build",
+    "help_edit",
+    "type_error",
+    "repair",
+    "check",
+    "test"
+  ],
+  "samples_ms": [
+    {
+      "cold_build": 3030.891866,
+      "warm_build": 527.837193,
+      "help_edit": 1159.885169,
+      "type_error": 88.122977,
+      "repair": 510.726494,
+      "check": 1933.667918,
+      "test": 7151.460481
+    },
+    {
+      "cold_build": 3301.378846,
+      "warm_build": 578.055545,
+      "help_edit": 1376.533921,
+      "type_error": 111.185592,
+      "repair": 599.960006,
+      "check": 1940.145471,
+      "test": 6515.754259
+    },
+    {
+      "cold_build": 2922.825313,
+      "warm_build": 519.205743,
+      "help_edit": 1211.764802,
+      "type_error": 88.186918,
+      "repair": 540.345833,
+      "check": 1960.40029,
+      "test": 6577.897284
+    }
+  ],
+  "summary_ms": {
+    "cold_build": {
+      "median": 3030.891866,
+      "min": 2922.825313,
+      "max": 3301.378846
+    },
+    "warm_build": {
+      "median": 527.837193,
+      "min": 519.205743,
+      "max": 578.055545
+    },
+    "help_edit": {
+      "median": 1211.764802,
+      "min": 1159.885169,
+      "max": 1376.533921
+    },
+    "type_error": {
+      "median": 88.186918,
+      "min": 88.122977,
+      "max": 111.185592
+    },
+    "repair": {
+      "median": 540.345833,
+      "min": 510.726494,
+      "max": 599.960006
+    },
+    "check": {
+      "median": 1940.145471,
+      "min": 1933.667918,
+      "max": 1960.40029
+    },
+    "test": {
+      "median": 6577.897284,
+      "min": 6515.754259,
+      "max": 7151.460481
+    }
+  }
+}

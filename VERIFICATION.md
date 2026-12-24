@@ -1,8 +1,9 @@
 # The Blood Inn verification checklist
 
 The [implementation plan](PLAN.md) tracks delivery. This checklist tracks
-the 43 properties in the [Cinch inventory][inventory]. All Blood results
-start **open**. The cells below describe checks to write.
+the 43 properties in the [Cinch inventory][inventory]. Each row now has a named
+Blood 0.0.22 test. See the [evidence and replay commands](docs/domain.md)
+for the tested revisions, input ranges and remaining proof gaps.
 
 For each result, link the test or proof and record its revision, inputs,
 assumptions and replay command. Use the following evidence labels.
@@ -27,30 +28,30 @@ entire decision, state and event. Generate fresh and reused identities.
 
 | Property | Check to implement | Blood evidence |
 | --- | --- | --- |
-| `no_takeover` | Try a second claim in every held phase, including an old heartbeat. Require Reserved. | Open |
-| `rejection_preserves_state` | For each rejection reason, compare the state before and after the rejection. | Open |
-| `wrong_owner` | Change only the owner and try every action, including completion. | Open |
-| `wrong_token` | Vary owner equality while keeping the token wrong. Require rejection throughout. | Open |
-| `heartbeat_only_refreshes_time` | Apply an authenticated heartbeat in each phase. Check the timestamp, unchanged lease and heartbeat event. | Open |
-| `start_claim` | Claim a ready free room with a valid lease. Check the pending phase, start time and event. | Open |
-| `unready_cannot_start` | Toggle readiness off for the same valid claim. Require NotReady. | Open |
-| `claim_succeeds` | Finish the pending claim with success. Check claimed state, time and event. | Open |
-| `begin_release` | Start an authenticated return from each held phase. Check the pending direction and event. | Open |
-| `release_succeeds` | Complete a pending return with success. Require free state and a release event. | Open |
-| `failure_retains_lease` | Fail each pending operation. Preserve identity and block in the same direction. | Open |
-| `resume_after_crash` | Retry a pending claim with a matching owner, task and ready room. Check the resume event. | Open |
-| `resume_after_failure` | Retry a blocked claim under the same conditions. Require a pending claim on the original lease. | Open |
-| `wrong_task` | Change the task of an authorized resume across phases and readiness values. Require CannotResume. | Open |
-| `lease_lifetime` | Cross phase, action, authorization and outcome. Only successful authorized completion of a pending return may remove the lease. | Open |
-| `auto_skips_unavailable` | Prepend generated sequences of occupied and unready candidates to a search. Require the same selection for a valid lease. | Open |
-| `auto_exhausted` | Supply only unavailable candidates, including the empty list. Require NoCheckout for a valid lease. | Open |
-| `auto_stops_at_first_ready` | Vary the suffix after a ready free head. Check the selected name, lease and start event. | Open |
-| `phase_roundtrip` | Run the actual encoder and decoder on all five phases. Mutate the blocked direction to demonstrate detection. | Open |
-| `free_rejects_actions` | Try every action on a free room. Claim is a separate operation. | Open |
-| `invalid_lease_rejected` | Invalidate one required lease field at a time. Reject on a free room for either readiness value. | Open |
-| `wrong_completion_rejected` | Finish each pending operation in the opposite direction with either outcome. | Open |
-| `blocked_needs_retry` | Submit completion to a blocked operation before retry. Require rejection for both directions. | Open |
-| `duplicate_completion_rejected` | Submit another completion after reaching claimed. Require rejection. | Open |
+| `no_takeover` | Try a second claim in every held phase, including an old heartbeat. Require Reserved. | Tested |
+| `rejection_preserves_state` | For each rejection reason, compare the state before and after the rejection. | Tested |
+| `wrong_owner` | Change only the owner and try every action, including completion. | Tested |
+| `wrong_token` | Vary owner equality while keeping the token wrong. Require rejection throughout. | Tested |
+| `heartbeat_only_refreshes_time` | Apply an authenticated heartbeat in each phase. Check the timestamp, unchanged lease and heartbeat event. | Tested |
+| `start_claim` | Claim a ready free room with a valid lease. Check the pending phase, start time and event. | Tested |
+| `unready_cannot_start` | Toggle readiness off for the same valid claim. Require NotReady. | Tested |
+| `claim_succeeds` | Finish the pending claim with success. Check claimed state, time and event. | Tested |
+| `begin_release` | Start an authenticated return from each held phase. Check the pending direction and event. | Tested |
+| `release_succeeds` | Complete a pending return with success. Require free state and a release event. | Tested |
+| `failure_retains_lease` | Fail each pending operation. Preserve identity and block in the same direction. | Tested |
+| `resume_after_crash` | Retry a pending claim with a matching owner, task and ready room. Check the resume event. | Tested |
+| `resume_after_failure` | Retry a blocked claim under the same conditions. Require a pending claim on the original lease. | Tested |
+| `wrong_task` | Change the task of an authorized resume across phases and readiness values. Require CannotResume. | Tested |
+| `lease_lifetime` | Cross phase, action, authorization and outcome. Only successful authorized completion of a pending return may remove the lease. | Tested |
+| `auto_skips_unavailable` | Prepend generated sequences of occupied and unready candidates to a search. Require the same selection for a valid lease. | Tested |
+| `auto_exhausted` | Supply only unavailable candidates, including the empty list. Require NoCheckout for a valid lease. | Tested |
+| `auto_stops_at_first_ready` | Vary the suffix after a ready free head. Check the selected name, lease and start event. | Tested |
+| `phase_roundtrip` | Run the actual encoder and decoder on all five phases. Mutate the blocked direction to demonstrate detection. | Tested |
+| `free_rejects_actions` | Try every action on a free room. Claim is a separate operation. | Tested |
+| `invalid_lease_rejected` | Invalidate one required lease field at a time. Reject on a free room for either readiness value. | Tested |
+| `wrong_completion_rejected` | Finish each pending operation in the opposite direction with either outcome. | Tested |
+| `blocked_needs_retry` | Submit completion to a blocked operation before retry. Require rejection for both directions. | Tested |
+| `duplicate_completion_rejected` | Submit another completion after reaching claimed. Require rejection. | Tested |
 
 ## Session rules (12)
 
@@ -59,18 +60,18 @@ lease independently so a test can detect disagreement between them.
 
 | Property | Check to implement | Blood evidence |
 | --- | --- | --- |
-| `no_second_search` | Enumerate repeat decisions for all permission, request-match and phase inputs. Exclude Search. | Open |
-| `saved_stops_booking` | Give the booking entry point a saved snapshot, including mismatches. Compare its result with the repeat decision. | Open |
-| `identical_booking` | Give the repeat decision a verified matching request in claimed phase. Require Reuse. | Open |
-| `foreign_session` | Supply a different session key with a valid snapshot. Deny every command. | Open |
-| `stale_reservation` | Replace the live lease beneath the saved binding. Deny every command with failed verification. | Open |
-| `binding_lifetime` | Check the binding after accepted and rejected completions. A held reservation must keep its binding. | Open |
-| `completion` | With unchanged binding and verified live state, compare the committed result with the domain finish decision. | Open |
-| `reuse_claimed` | Replay the saved booking through the full booking entry point with matching task and repository. Require Reuse. | Open |
-| `foreign_completion` | Replace the binding between start and finish. Reject the old result without changing the new lease. | Open |
-| `wrong_pool` | Keep the worker name and change the pool. Require the key check to fail. | Open |
-| `different_name` | Check the name comparison with each possible pool comparison result. A mismatch must dominate. | Open |
-| `wrong_session_name` | Check the full session key with distinct names in equal and different pools. | Open |
+| `no_second_search` | Enumerate repeat decisions for all permission, request-match and phase inputs. Exclude Search. | Tested |
+| `saved_stops_booking` | Give the booking entry point a saved snapshot, including mismatches. Compare its result with the repeat decision. | Tested |
+| `identical_booking` | Give the repeat decision a verified matching request in claimed phase. Require Reuse. | Tested |
+| `foreign_session` | Supply a different session key with a valid snapshot. Deny every command. | Tested |
+| `stale_reservation` | Replace the live lease beneath the saved binding. Deny every command with failed verification. | Tested |
+| `binding_lifetime` | Check the binding after accepted and rejected completions. A held reservation must keep its binding. | Tested |
+| `completion` | With unchanged binding and verified live state, compare the committed result with the domain finish decision. | Tested |
+| `reuse_claimed` | Replay the saved booking through the full booking entry point with matching task and repository. Require Reuse. | Tested |
+| `foreign_completion` | Replace the binding between start and finish. Reject the old result without changing the new lease. | Tested |
+| `wrong_pool` | Keep the worker name and change the pool. Require the key check to fail. | Tested |
+| `different_name` | Check the name comparison with each possible pool comparison result. A mismatch must dominate. | Tested |
+| `wrong_session_name` | Check the full session key with distinct names in equal and different pools. | Tested |
 
 ## Git readiness rules (7)
 
@@ -79,13 +80,13 @@ snapshots first. Test independently that real Git probes supply those values.
 
 | Property | Check to implement | Blood evidence |
 | --- | --- | --- |
-| `local_problem` | Combine a local issue, wrong branch and tracking failure. Preserve the local issue. | Open |
-| `tracking_problem` | Clear the local issue and introduce a tracking problem. Check the returned reason. | Open |
-| `wrong_branch` | Start with a clean snapshot and change only the checked-out branch. Fail preflight. | Open |
-| `wrong_revision` | Start with eligible preflight and change HEAD from the expected revision. Reject completion. | Open |
-| `wrong_base` | Change the base while varying HEAD equality. Reject synchronization. | Open |
-| `wrong_tip` | Change the tracking tip while varying HEAD and base equality. Reject synchronization. | Open |
-| `incomplete` | With eligible preflight, make the ahead/behind check incomplete. Reject synchronization. | Open |
+| `local_problem` | Combine a local issue, wrong branch and tracking failure. Preserve the local issue. | Tested |
+| `tracking_problem` | Clear the local issue and introduce a tracking problem. Check the returned reason. | Tested |
+| `wrong_branch` | Start with a clean snapshot and change only the checked-out branch. Fail preflight. | Tested |
+| `wrong_revision` | Start with eligible preflight and change HEAD from the expected revision. Reject completion. | Tested |
+| `wrong_base` | Change the base while varying HEAD equality. Reject synchronization. | Tested |
+| `wrong_tip` | Change the tracking tip while varying HEAD and base equality. Reject synchronization. | Tested |
+| `incomplete` | With eligible preflight, make the ahead/behind check incomplete. Reject synchronization. | Tested |
 
 ## Additional checks outside the 43
 

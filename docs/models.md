@@ -67,7 +67,7 @@ the domain functions directly to check the same two rejections.
 [The sequential specification](../src/history_tests.blood) is independent
 of both the domain functions and the finite graphs. Each JSONL file
 represents one initially free room and only booking calls, including
-identical replays. Use the four [reference captures](../tests/histories/)
+identical replays. Use the six [client captures](../tests/histories/)
 or substitute fresh output from the comparison harness.
 
 ```sh
@@ -88,7 +88,7 @@ pool key 0. A lost response becomes an optional, open-ended
 If it took effect, the first successful replay can reveal the unknown ID.
 
 **Tested** with one ordinary race and one lost response for each of Git
-Inn and Cinch. All four histories passed `Spec.linearizable`. Changing
+Inn, Cinch and Blood. All six histories passed `Spec.linearizable`. Changing
 the loser of the Git Inn race to a successful claim with a different ID
 yielded a two-call conflict. The synthetic tests retain a minimal double
 win, a changed replay ID and a real-time ordering violation. They also

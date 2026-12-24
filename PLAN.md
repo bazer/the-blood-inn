@@ -4,6 +4,8 @@ Build a third implementation of [The Git Inn 0.8.0][inn] in [Blood][blood].
 Install a single Linux x86-64 executable, `git-blood`, invoked as `git blood`.
 Keep `git inn` and `git cinch` usable independently.
 
+[Stage 4 results and decision](docs/stage-4.md)
+
 **First demo.** Alice and Bob race for the last room in separate processes.
 The winner's client dies after the booking commits and before it replies.
 The loser cannot take or release the room. Repeating the winner's request
@@ -36,18 +38,18 @@ Review the evidence before spending time on the rest of the CLI.
 
 ## 1. Establish a reproducible build and a comparison harness
 
-- [ ] Pin a Blood toolchain and matching libraries by version and digest.
+- [x] Pin a Blood toolchain and matching libraries by version and digest.
   Keep the installation local. Record host, linker, Git and SQLite versions.
   Build, check and test on a fresh Linux runner and repeat offline with the
   toolchain cached. Record pre-alpha compiler problems as minimal examples.
-- [ ] Build `git-blood --version --details` and `git blood help`. Probe argument
+- [x] Build `git-blood --version --details` and `git blood help`. Probe argument
   passing, process exit and signal handling, child-held file locks, SQLite
   bindings, rollback and WAL contention. Inspect errors and cleanup paths.
-- [ ] Run one harness against the two reference binaries. Normalize temporary
+- [x] Run one harness against the two reference binaries. Normalize temporary
   paths, timestamps and generated IDs while preserving identity, ordering
   and whether a heartbeat changed. Prove the harness detects a changed ID,
   an extra event and a wrong exit code. Keep secrets out of logs.
-- [ ] Record the cost of the first build, a warm repeat, an edit, a deliberate
+- [x] Record the cost of the first build, a warm repeat, an edit, a deliberate
   type error and its repair. Repeat these measurements as the program grows.
 
 **Exit:** A fresh checkout can reproduce the probes and the two reference
@@ -56,14 +58,14 @@ blocker. A failed build never runs an old binary.
 
 ## 2. Implement the reservation rules in pure Blood
 
-- [ ] Represent free rooms, pending claims and returns, claimed rooms and
+- [x] Represent free rooms, pending claims and returns, claimed rooms and
   blocked operations. Model session bindings separately from room leases.
   Pass in observations and return a decision, the next state and any event.
   Keep clocks, randomness, Git, files and SQL outside these functions.
-- [ ] Implement ordered selection, owner and credential checks, replay,
+- [x] Implement ordered selection, owner and credential checks, replay,
   heartbeat, recovery and Git readiness. Only a successful authorized
   return clears a binding. Age alone never changes ownership.
-- [ ] Work through the [43-property checklist](VERIFICATION.md). Exercise
+- [x] Work through the [43-property checklist](VERIFICATION.md). Exercise
   the real decision functions. Save seeds, minimized failures and replay
   commands. Track public credential omission as a separate obligation.
 
@@ -73,23 +75,23 @@ Describe the exact scope of every verification claim.
 
 ## 3. Check concurrency and real histories
 
-- [ ] Rebuild [RoomRace and TwoRooms][machines] with Blood's [verify][verify].
+- [x] Rebuild [RoomRace and TwoRooms][machines] with Blood's [verify][verify].
   Start with two sessions and one room, then two rooms. Include lost replies,
   retry, stale heartbeats, surviving Git children and delayed completions.
   Check one owner per room and at most one booking per session.
-- [ ] Report reachable states, edges, bounds and fairness assumptions. Compare
+- [x] Report reachable states, edges, bounds and fairness assumptions. Compare
   with Cinch's 305 and 31 states only when the abstractions match. Check
   progress under eventual owner retry, child exit and Git success. Remove
   owner retry and demonstrate a failing progress trace.
-- [ ] Reproduce an unauthorized return and acceptance of a delayed result
+- [x] Reproduce an unauthorized return and acceptance of a delayed result
   after removing the owner or reservation ID check respectively. Save both
   counterexamples, then require the correct implementation to reject them.
-- [ ] Record invocation and response times, client, request and result for
+- [x] Record invocation and response times, client, request and result for
   the reference binaries. Check a small completed booking history against
   an independently specified sequential model with `Spec.linearizable`.
   Represent lost responses as indeterminate. Reject a fabricated double win.
   Treat the pool as a single key when selection or session rules span rooms.
-- [ ] A real client exposes intermediate states between two commits. Model
+- [x] A real client exposes intermediate states between two commits. Model
   start and completion separately for traces that observe pending work.
   Check durable state and events after crashes even if a history passes.
 
@@ -102,28 +104,28 @@ client can write a pool.
 
 ### 4A. Store and recover a booking
 
-- [ ] Implement `pool create` for one room with a local bare remote and
+- [x] Implement `pool create` for one room with a local bare remote and
   `--sync none`, then `book`, `room`, `resume`, `leave` and `retry` with JSON.
   Create private schema 5 files and validate pool, room and marker identity.
-- [ ] Serialize commands for a session. Hold the room marker lock across Git.
+- [x] Serialize commands for a session. Hold the room marker lock across Git.
   Commit the pending lease, binding and event together. Release the registry
   writer while Git runs. Recheck the live binding, reservation and operation
   in a second transaction before committing completion and its event.
   A Git child that outlives the client must retain its own lock.
-- [ ] Give Git, registry, clock and ID generation explicit service interfaces.
+- [x] Give Git, registry, clock and ID generation explicit service interfaces.
   Use `needs`, `fails` and `provide` to replace services in tests. Simulate a
   clock jump, Git failure, failed event write and failed commit.
 
 ### 4B. Run the demo and break it deliberately
 
-- [ ] Use a barrier to start two clients. Expect one durable winner and one
+- [x] Use a barrier to start two clients. Expect one durable winner and one
   `no_checkout` (exit 3). Stop the winner just after its second commit and
   kill it before output. Read the committed ID independently. Replay with
   the same session and task, then verify the ID, event count and heartbeat.
-- [ ] Check `room` leaves the heartbeat unchanged, `resume` advances it,
+- [x] Check `room` leaves the heartbeat unchanged, `resume` advances it,
   a different task returns `session_conflict` and a foreign return fails.
   Verify a successful owner return and reuse by another worker.
-- [ ] Run all [eight interruption cases][recovery] around both commits for
+- [x] Run all [eight interruption cases][recovery] around both commits for
   `book` and `leave`. Check the database, event order, binding and recovery
   direction. Preserve dirty files and unpublished commits. Hold a Git child
   open after client death and require `busy` until the child exits.
@@ -178,13 +180,6 @@ the release baseline separate from later optimized development revisions.
 side-by-side use and removal in a temporary prefix. Document supported
 platforms, known gaps and rollback. Prepare the 0.1.0 candidate only after
 the full suite passes and compatibility claims match the recorded evidence.
-
-## First pull request
-
-Keep the first change small. Include the pinned build, help and version,
-one SQLite rollback probe, one child-lock probe and a repeatable comparison
-of a booking and return in the two existing clients. Report what failed
-and how to reproduce it. Leave the reservation implementation for Stage 2.
 
 [inn]: https://github.com/bazer/the-git-inn/tree/831357f7cad778ad6e586af0617261400cd78b6c
 [cinch]: https://github.com/bazer/the-cinch-inn/tree/v0.1.0
