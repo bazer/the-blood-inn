@@ -1,0 +1,106 @@
+namespace inn
+
+// Independent, initially empty pool. A returned slot remembers the last ID
+// for the two generations exercised here. Zero means no owner or no ID.
+@derive(Eq, Hash, Copy)
+priv enum RecoveryPhase { Empty, Claiming, Held, Returning }
+
+@derive(Eq, Hash, Copy)
+priv struct RecoverySlot {
+    priv phase: RecoveryPhase = .Empty,
+    priv owner: u16 = 0,
+    priv id: u64 = 0,
+    priv retired: u64 = 0,
+}
+
+@derive(Eq, Hash, Copy)
+priv struct Inventory { priv first: RecoverySlot = RecoverySlot {}, priv second: RecoverySlot = RecoverySlot {} }
+
+@derive(Copy)
+priv enum Outcome {
+    Start, PendingClaim, Finish, Replay, StartReturn, PendingReturn, Returned, StaleClaim, NoCheckout,
+}
+
+@derive(Copy)
+priv struct RecoveryOp {
+    priv owner: u16,
+    priv answer: Outcome,
+    priv id: u64,
+    priv room: u16,
+}
+
+@derive(Copy)
+priv struct RecoveryHistory { priv two: bool }
+
+impl verify.Model<Inventory, RecoveryOp> for RecoveryHistory {
+    fn init(_m: Self, mut out: Vec<Inventory>) { out.push(Inventory {}) }
+    fn actions(_m: Self, _s: Inventory, mut _out: Vec<RecoveryOp>) {}
+    fn step(m: Self, s: Inventory, a: RecoveryOp) -> Option<Inventory> {
+        if a.answer is .NoCheckout {
+            if s.first.owner != 0 && (!m.two || s.second.owner != 0)
+                && a.owner != s.first.owner && a.owner != s.second.owner { return .Some(s) }
+            return .None
+        }
+        if a.id == 0 || (a.room != 1 && !(m.two && a.room == 2)) { return .None }
+        let here = if a.room == 1 { s.first } else { s.second }
+        let other = if a.room == 1 { s.second } else { s.first }
+        let same = here.owner == a.owner && here.id == a.id
+        let next = match a.answer {
+            .Start => {
+                if here.owner != 0 || other.owner == a.owner || here.id == a.id || other.id == a.id { return .None }
+                RecoverySlot { phase: .Claiming, owner: a.owner, id: a.id, retired: here.id }
+            },
+            .PendingClaim => if same && here.phase == .Claiming { here } else { return .None },
+            .Finish => {
+                if !same || here.phase != .Claiming { return .None }
+                RecoverySlot { phase: .Held, owner: a.owner, id: a.id }
+            },
+            .Replay => if same && here.phase == .Held { here } else { return .None },
+            .StartReturn => {
+                if !same || here.phase != .Held { return .None }
+                RecoverySlot { phase: .Returning, owner: a.owner, id: a.id }
+            },
+            .PendingReturn => if same && here.phase == .Returning { here } else { return .None },
+            .Returned => if same && here.phase == .Returning { RecoverySlot { id: a.id } } else { return .None },
+            .StaleClaim => if here.retired == a.id && here.phase == .Claiming { here } else { return .None },
+            .NoCheckout => return .None,
+        }
+        if a.room == 1 { .Some(Inventory { first: next, second: other }) }
+        else { .Some(Inventory { first: other, second: next }) }
+    }
+}
+
+impl verify.Named<RecoveryOp> for RecoveryHistory {
+    fn action_name(_m: Self, a: RecoveryOp) -> str {
+        let name = match a.answer {
+            .Start => "start", .PendingClaim => "claiming", .Finish => "finish",
+            .Replay => "replay", .StartReturn => "leave", .PendingReturn => "releasing",
+            .Returned => "free", .StaleClaim => "stale", .NoCheckout => "no_checkout",
+        }
+        "${name} room ${a.room} id ${a.id}"
+    }
+}
+
+priv fn recovery(owner: u16, start: u64, end: u64, answer: Outcome, id: u64, room: u16) -> verify.Call<RecoveryOp> {
+    // Rooms share a key because a session can occupy only one of them.
+    verify.Call.completed<RecoveryOp>(owner, start, end, 0, RecoveryOp { owner, answer, id, room })
+}
+
+priv fn accepts_recovery(move h: Vec<verify.Call<RecoveryOp>>, two: bool) needs { std.test.Asserts } {
+    verify.spec<RecoveryHistory, Inventory, RecoveryOp>(RecoveryHistory { two }).linearizable(move h, name: "pool")
+}
+
+priv fn rejects_recovery(move h: Vec<verify.Call<RecoveryOp>>, two: bool) -> bool {
+    let p = verify.spec<RecoveryHistory, Inventory, RecoveryOp>(RecoveryHistory { two }).try_linearizable(move h, name: "pool")
+    if p is verify.Proof.Violated { id, .. } { return id.kind == verify.FailureKind.Linearizability }
+    false
+}
+
+test "rebooking uses one pool for two competing rooms" {
+    accepts_recovery([
+        recovery(1, 1, 5, .Start, 41, 1), recovery(2, 2, 3, .Start, 42, 2),
+        recovery(3, 4, 6, .NoCheckout, 0, 0),
+    ], true)
+    assert rejects_recovery([recovery(1, 1, 2, .Start, 41, 1), recovery(1, 3, 4, .Start, 42, 2)], true)
+    assert rejects_recovery([recovery(1, 1, 2, .Start, 41, 1), recovery(2, 3, 4, .NoCheckout, 0, 0)], true)
+}
