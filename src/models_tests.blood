@@ -14,7 +14,7 @@ priv struct Slot {
 @derive(Eq, Hash, Copy)
 priv struct Race {
     priv first: Slot = Slot {}, priv second: Slot = Slot {},
-    priv alice: u8 = 0, priv bob: u8 = 0, // independently persisted room numbers
+    priv alice: u8 = 0, priv bob: u8 = 0, priv cara: u8 = 0, // independently persisted room numbers
     priv allocated: u8 = 0, priv original: u8 = 0,
     priv foreign_return: bool = false, priv delayed_commit: bool = false,
 }
@@ -22,7 +22,11 @@ priv struct Race {
 @derive(Eq, Copy)
 priv enum ModelFault { None, SkipOwner, SkipId }
 @derive(Copy)
-priv struct RaceModel { priv rooms: u8, priv fault: ModelFault = .None, priv retry: bool = true }
+priv struct RaceModel {
+    priv rooms: u8, priv allocations: u8 = 2, priv workers: u8 = 2,
+    priv deliver: bool = false, priv fault: ModelFault = .None,
+    priv retry: bool = true, priv exit: bool = true, priv success: bool = true,
+}
 
 @derive(Eq, Copy)
 priv enum Move { Book, Return, Finish, Lose, Fail, Crash, Exit, Retry, Age, Refresh, Delayed, Idle }
@@ -30,19 +34,25 @@ priv enum Move { Book, Return, Finish, Lose, Fail, Crash, Exit, Retry, Age, Refr
 @derive(Eq, Copy)
 priv struct Turn { priv room: u8, priv op: Move, priv actor: u8 = 0 }
 
-priv fn binding_of(s: Race, who: u8) -> u8 { if who == 1 { s.alice } else { s.bob } }
+priv fn binding_of(s: Race, who: u8) -> u8 {
+    if who == 1 { s.alice } else if who == 2 { s.bob } else { s.cara }
+}
+
+priv fn bind_room(mut s: Race, who: u8, room: u8) {
+    if who == 1 { s.alice = room } else if who == 2 { s.bob = room } else { s.cara = room }
+}
 
 priv fn advance(m: RaceModel, s: Race, a: Turn) -> Option<Race> {
     let n = s
     let r = if a.room == 1 { s.first } else { s.second }
     match a.op {
         .Book => {
-            if s.allocated == 2 || binding_of(s, a.actor) != 0 || r.stage != Stage.Free { return .None }
+            if s.allocated == m.allocations || binding_of(s, a.actor) != 0 || r.stage != Stage.Free { return .None }
             if a.room == 2 && s.first.stage == Stage.Free { return .None }
             n.allocated += 1
             r = Slot { id: n.allocated, owner: a.actor, stage: .Running }
             if r.id == 1 { n.original = a.actor }
-            if a.actor == 1 { n.alice = a.room } else { n.bob = a.room }
+            bind_room(mut n, a.actor, a.room)
         },
         .Return => {
             if r.stage != Stage.Claimed { return .None }
@@ -57,7 +67,7 @@ priv fn advance(m: RaceModel, s: Race, a: Turn) -> Option<Race> {
             else if a.op == Move.Fail { r.stage = .Blocked }
             else if r.returning {
                 // Both reply outcomes leave the same durable free state.
-                if r.owner == 1 { n.alice = 0 } else { n.bob = 0 }
+                bind_room(mut n, r.owner, 0)
                 r = Slot {}
             } else { r.stage = if a.op == Move.Lose { .Lost } else { .Claimed } }
         },
@@ -81,7 +91,11 @@ priv fn advance(m: RaceModel, s: Race, a: Turn) -> Option<Race> {
             if a.room != 1 || r.stage != Stage.Running || r.returning || r.owner != s.original { return .None }
             // Only inject a duplicate after a different lease has started.
             if r.id < 2 { return .None }
-            if m.fault != ModelFault.SkipId && r.id != 1 { return .None }
+            if m.fault != ModelFault.SkipId && r.id != 1 {
+                // In delivery runs, count the rejected duplicate as an observed edge.
+                if m.deliver { return .Some(s) }
+                return .None
+            }
             r.stage = .Claimed
             n.delayed_commit = true
         },
@@ -91,9 +105,13 @@ priv fn advance(m: RaceModel, s: Race, a: Turn) -> Option<Race> {
     .Some(n)
 }
 
+priv fn valid_owner(m: RaceModel, s: Race, r: Slot) -> bool {
+    if r.stage == Stage.Free { return r.owner == 0 && r.id == 0 }
+    r.owner > 0 && r.owner <= m.workers && r.id > 0 && r.id <= s.allocated
+}
+
 priv fn consistent(s: Race, r: Slot, number: u8) -> bool {
-    if (r.owner == 0) != (r.stage == Stage.Free) { return false }
-    (s.alice == number) == (r.owner == 1) && (s.bob == number) == (r.owner == 2)
+    (s.alice == number) == (r.owner == 1) && (s.bob == number) == (r.owner == 2) && (s.cara == number) == (r.owner == 3)
 }
 
 impl verify.Model<Race, Turn> for RaceModel {
@@ -102,7 +120,7 @@ impl verify.Model<Race, Turn> for RaceModel {
         out.push(Turn { room: 1, op: .Idle })
         for room: u8 in 1..(m.rooms + 1) {
             for op in [Move.Book, Move.Return, Move.Retry] {
-                for actor: u8 in 1..3 {
+                for actor: u8 in 1..(m.workers + 1) {
                     let a = Turn { room, op, actor }
                     if advance(m, s, a) is .Some(_) { out.push(a) }
                 }
@@ -114,9 +132,17 @@ impl verify.Model<Race, Turn> for RaceModel {
         }
     }
     fn step(m: Self, s: Race, a: Turn) -> Option<Race> { advance(m, s, a) }
-    fn check(_m: Self, s: Race, mut broken: Vec<verify.FailureId>) {
+    fn check(m: Self, s: Race, mut broken: Vec<verify.FailureId>) {
+        if !valid_owner(m, s, s.first) || !valid_owner(m, s, s.second) ||
+            (s.first.owner != 0 && s.first.owner == s.second.owner) ||
+            (s.first.id != 0 && s.first.id == s.second.id) {
+            broken.push(verify.FailureId.invariant("ownership", verify.FailureKind.Custom("duplicate or invalid owner or lease")))
+        }
+        if s.alice > m.rooms || s.bob > m.rooms || s.cara > m.rooms {
+            broken.push(verify.FailureId.invariant("binding", verify.FailureKind.Custom("unknown room")))
+        }
         if !consistent(s, s.first, 1) || !consistent(s, s.second, 2) {
-            broken.push(verify.FailureId.invariant("ownership", verify.FailureKind.Custom("binding disagreement")))
+            broken.push(verify.FailureId.invariant("binding", verify.FailureKind.Custom("binding disagreement")))
         }
         if s.foreign_return { broken.push(verify.FailureId.invariant("return", verify.FailureKind.Custom("foreign"))) }
         if s.delayed_commit { broken.push(verify.FailureId.invariant("commit", verify.FailureKind.Custom("obsolete"))) }
@@ -143,8 +169,8 @@ impl verify.Temporal<Race, Turn, Goal, u8> for RaceModel {
         props.push(.AlwaysEventually { pred: .Settled })
         for room: u8 in 1..(m.rooms + 1) {
             if m.retry { fair.push(.Weak { law: room }) }
-            fair.push(.Weak { law: room + 2 })
-            fair.push(.Strong { law: room + 4 })
+            if m.exit { fair.push(.Weak { law: room + 2 }) }
+            if m.success { fair.push(.Strong { law: room + 4 }) }
         }
     }
 }
@@ -154,6 +180,7 @@ test "RoomRace and TwoRooms exhaust ownership and fair progress" {
         let spec = verify.spec<RaceModel, Race, Turn>(RaceModel { rooms })
         let found = spec.try_explore(.{ name: "ownership" })
         assert found.verdict is verify.Proof.Proved { .. }
+        assert found.space.is_exhausted()
         let count = found.space.states_len()
         let edges = found.space.generated_edges()
         if rooms == 1 { assert count == 125 && edges == 443 }
@@ -242,4 +269,74 @@ test "an old heartbeat cannot bypass a surviving child or authorize a second sea
     assert advance(model, state, Turn { room: 2, op: .Book, actor: 2 }) is .Some(_)
     let .Some(exited) = advance(model, state, Turn { room: 1, op: .Exit }) else { assert false; return }
     assert advance(model, exited, retry) is .Some(_)
+}
+
+test "stage 11 expanded races exhaust ownership and binding before fair progress" {
+    for model in [RaceModel { rooms: 2, allocations: 3 },
+        RaceModel { rooms: 2, allocations: 3, deliver: true },
+        RaceModel { rooms: 2, allocations: 3, deliver: true, workers: 3 }] {
+        let spec = verify.spec<RaceModel, Race, Turn>(model)
+        let found = spec.try_explore(.{ name: "ownership and binding" })
+        assert found.verdict is verify.Proof.Proved { .. }
+        assert found.space.is_exhausted()
+        let count = found.space.states_len()
+        let edges = found.space.generated_edges()
+        if !model.deliver { assert count == 4527 && edges == 26889 }
+        else if model.workers == 2 { assert count == 4527 && edges == 27061 }
+        else { assert count == 17950 && edges == 109633 }
+
+        // Exercise the long delay even when ID 2 has already come and gone.
+        if model.deliver {
+            let seen = false
+            for i: u64 in 0..count {
+                let .Some(s) = found.space.get_cloned(i) else { assert false; return }
+                if s.first.id >= 2 && s.first.owner == s.original &&
+                    s.first.stage == Stage.Running && !s.first.returning {
+                    assert advance(model, s, Turn { room: 1, op: .Delayed }) == .Some(s)
+                    if s.first.id == 3 && s.second.stage == Stage.Free { seen = true }
+                }
+            }
+            assert seen
+        }
+        assert spec.try_liveness(found.space, .{ name: "settled" }) is verify.Proof.Proved { .. }
+    }
+}
+
+test "stage 11 stalls replay when retry, child exit or Git success loses fairness" {
+    for model in [RaceModel { rooms: 1, retry: false },
+        RaceModel { rooms: 1, exit: false }, RaceModel { rooms: 1, success: false }] {
+        let spec = verify.spec<RaceModel, Race, Turn>(model)
+        let found = spec.try_explore(.{ name: "ownership and binding" })
+        assert found.verdict is verify.Proof.Proved { .. }
+        assert found.space.is_exhausted()
+        assert found.space.states_len() == 125 && found.space.generated_edges() == 443
+        let live = spec.try_liveness(found.space, .{ name: "stall" })
+        if live is verify.Proof.Violated { id, witness: verify.Witness.Lasso { stem, cycle, .. }, .. } {
+            assert id.kind == verify.FailureKind.Liveness
+            assert stem.len() > 0 && cycle.len() > 0
+            assert stem[0] == Turn { room: 1, op: .Book, actor: 1 }
+            let state = Race {}
+            for a in stem {
+                let .Some(next) = advance(model, state, a) else { assert false; return }
+                state = next
+            }
+            let entry = state
+            if !model.success {
+                assert stem.len() == 1 && cycle.len() == 5
+                assert entry.first.stage == Stage.Running
+                assert cycle[0].op == Move.Fail && cycle[1].op == Move.Retry
+                assert cycle[2].op == Move.Crash && cycle[3].op == Move.Exit && cycle[4].op == Move.Retry
+            } else {
+                assert stem.len() == 2 && cycle.len() == 1 && cycle[0].op == Move.Idle
+                if !model.retry { assert stem[1].op == Move.Lose && entry.first.stage == Stage.Lost }
+                else { assert stem[1].op == Move.Crash && entry.first.stage == Stage.Child }
+            }
+            for a in cycle {
+                let .Some(next) = advance(model, state, a) else { assert false; return }
+                assert next.first.stage != Stage.Free && next.first.stage != Stage.Claimed
+                state = next
+            }
+            assert state == entry
+        } else { assert false }
+    }
 }
