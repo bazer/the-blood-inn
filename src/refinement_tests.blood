@@ -1,0 +1,346 @@
+namespace inn
+
+// One room, at most two allocations. The specification does not invoke
+// domain functions. Rejections are observable edges, including self-loops.
+@derive(Copy, Eq, Hash)
+priv enum Occupancy { Empty, Taking, InUse, GivingBack, TakeFailed, ReturnFailed, Invalid }
+
+@derive(Copy, Eq, Hash)
+priv struct Desk { state: Occupancy = .Empty, issued: u8 = 0, updated: u64 = 0 }
+
+@derive(Copy, Eq)
+priv enum RequestStep {
+    Take, TakeFresh, Unready, Replay, ChangeTask, ChangeRepo, OtherSession,
+    Resume, Leave, Retry, ForeignReturn, WrongToken, WrongTask,
+    ClaimOk, ClaimError, ReturnOk, ReturnError, OldResult, ChangedSlot, ChangedLease,
+}
+
+priv fn requests() -> [RequestStep; 20] {
+    [
+        RequestStep.Take, RequestStep.TakeFresh, RequestStep.Unready,
+        RequestStep.Replay, RequestStep.ChangeTask, RequestStep.ChangeRepo, RequestStep.OtherSession,
+        RequestStep.Resume, RequestStep.Leave, RequestStep.Retry,
+        RequestStep.ForeignReturn, RequestStep.WrongToken, RequestStep.WrongTask,
+        RequestStep.ClaimOk, RequestStep.ClaimError, RequestStep.ReturnOk, RequestStep.ReturnError,
+        RequestStep.OldResult, RequestStep.ChangedSlot, RequestStep.ChangedLease,
+    ]
+}
+
+@derive(Copy, Eq)
+priv enum Reply {
+    Result(Reason, Event), Dispatched(Plan, Reason, Event), Query(Booking), Advice(Plan), Missing,
+}
+
+@derive(Copy)
+priv struct Rule { next: Desk, reply: Reply }
+
+priv fn unchanged(s: Desk, reply: Reply) -> Option<Rule> {
+    .Some(Rule { next: s, reply })
+}
+
+priv fn update(s: Desk, state: Occupancy, event: Event, time: u64) -> Option<Rule> {
+    .Some(Rule { next: Desk { state, updated: time, ..s }, reply: .Result(.Ok, event) })
+}
+
+priv fn dispatch(s: Desk, advice: Plan, state: Occupancy, event: Event, time: u64) -> Option<Rule> {
+    .Some(Rule { next: Desk { state, updated: time, ..s }, reply: .Dispatched(advice, .Ok, event) })
+}
+
+priv fn rule(s: Desk, a: RequestStep) -> Option<Rule> {
+    match a {
+        .Take | .TakeFresh | .Unready => {
+            if s.state != Occupancy.Empty { return unchanged(s, .Result(.Reserved, .None)) }
+            if a == RequestStep.Unready { return unchanged(s, .Result(.NotReady, .None)) }
+            if s.issued == 2 { return .None }
+            return update(Desk { issued: s.issued + 1 }, .Taking, .ClaimStarted, 1)
+        }
+        .Replay | .ChangeTask | .ChangeRepo | .OtherSession => {
+            if s.state == Occupancy.Empty { return unchanged(s, .Query(.Search)) }
+            if a == RequestStep.OtherSession { return unchanged(s, .Query(.Denied)) }
+            if a != RequestStep.Replay { return unchanged(s, .Query(.Conflict)) }
+            if s.state == Occupancy.InUse { return unchanged(s, .Query(.Reuse)) }
+            return unchanged(s, .Query(.Recover))
+        }
+        _ => {}
+    }
+    // The remaining inputs require an existing binding.
+    if s.state == Occupancy.Empty { return .None }
+    match a {
+        .Resume | .Leave => {
+            if s.state != Occupancy.InUse { return unchanged(s, .Advice(.NeedsRetry)) }
+            if a == RequestStep.Resume { return dispatch(s, .Refresh, .InUse, .HeartbeatRecorded, 5) }
+            dispatch(s, .Return, .GivingBack, .ReleaseStarted, 2)
+        }
+        .Retry => match s.state {
+            .Taking | .TakeFailed => dispatch(s, .RecoverClaim, .Taking, .ClaimResumed, 2),
+            .GivingBack | .ReturnFailed => dispatch(s, .RecoverRelease, .GivingBack, .ReleaseStarted, 2),
+            _ => unchanged(s, .Advice(.NothingPending)),
+        },
+        .WrongTask => unchanged(s, .Result(.CannotResume, .None)),
+        .ForeignReturn | .WrongToken | .ChangedSlot | .ChangedLease => unchanged(s, .Result(.NotOwner, .None)),
+        .OldResult => {
+            if s.issued != 2 || s.state != Occupancy.Taking { return .None }
+            unchanged(s, .Result(.NotOwner, .None))
+        }
+        .ClaimOk | .ClaimError => {
+            if s.state != Occupancy.Taking { return unchanged(s, .Result(.UnexpectedResult, .None)) }
+            if a == RequestStep.ClaimOk { return update(s, .InUse, .ClaimFinished, 3) }
+            update(s, .TakeFailed, .ClaimFailed, 3)
+        }
+        .ReturnOk | .ReturnError => {
+            if s.state != Occupancy.GivingBack { return unchanged(s, .Result(.UnexpectedResult, .None)) }
+            if a == RequestStep.ReturnOk { return update(s, .Empty, .Released, 0) }
+            update(s, .ReturnFailed, .ReleaseFailed, 3)
+        }
+        _ => .None,
+    }
+}
+
+priv struct DeskModel {}
+
+impl verify.Model<Desk, RequestStep> for DeskModel {
+    fn init(_m: Self, mut out: Vec<Desk>) { out.push(Desk {}) }
+    fn actions(_m: Self, _s: Desk, mut out: Vec<RequestStep>) {
+        for a in requests() { out.push(a) }
+    }
+    fn step(_m: Self, s: Desk, a: RequestStep) -> Option<Desk> {
+        let .Some(r) = rule(s, a) else { return .None }
+        .Some(r.next)
+    }
+}
+
+impl verify.Named<RequestStep> for DeskModel {
+    fn action_name(_m: Self, a: RequestStep) -> str {
+        match a {
+            .Take => "take", .TakeFresh => "take-fresh", .Unready => "unready",
+            .Replay => "replay", .ChangeTask => "change-task", .ChangeRepo => "change-repo",
+            .OtherSession => "other-session", .Resume => "resume", .Leave => "leave", .Retry => "retry",
+            .ForeignReturn => "foreign-return", .WrongToken => "wrong-token", .WrongTask => "wrong-task",
+            .ClaimOk => "claim-ok", .ClaimError => "claim-error", .ReturnOk => "return-ok",
+            .ReturnError => "return-error", .OldResult => "old-result",
+            .ChangedSlot => "changed-slot", .ChangedLease => "changed-lease",
+        }
+    }
+}
+
+// A snapshot retains both the actual binding and the actual lease. Token
+// choice is hidden by the projection, so refinement must visit both.
+@derive(Eq)
+priv struct DeskImage {
+    room: Room, saved: Option<Binding> = .None, issued: u8 = 0, fresh: bool = false,
+}
+
+priv struct DeskClient { image: DeskImage, last: Reply = .Missing }
+
+priv fn new_client() -> DeskClient { DeskClient { image: DeskImage { room: free_room() } } }
+
+priv fn ticket(n: u8, fresh: bool) -> Lease {
+    Lease { id: "$n", owner: "alice", token: if fresh { "fresh" } else { "same" }, task: "task" }
+}
+
+priv fn bound(lease: Lease) -> Binding {
+    Binding { pool: "pool", session: "alice", room: "room", lease: lease.clone() }
+}
+
+priv fn projection(im: DeskImage) -> Desk {
+    let bad = Desk { state: .Invalid }
+    let r = im.room
+    let state: Occupancy = match r.phase {
+        .Free => .Empty,
+        .Claiming => .Taking,
+        .Claimed => .InUse,
+        .Releasing => .GivingBack,
+        .BlockedClaim => .TakeFailed,
+        .BlockedRelease => .ReturnFailed,
+    }
+    if state == Occupancy.Empty {
+        let blank = Lease { id: "", owner: "", token: "", task: "" }
+        if !im.saved.is_none() || r.lease != blank || r.started != 0 { return bad }
+    } else {
+        let expected = ticket(im.issued, im.fresh)
+        if r.started != 1 || r.lease != expected || im.saved != Option.Some(bound(expected)) { return bad }
+    }
+    Desk { state, issued: im.issued, updated: r.updated }
+}
+
+impl verify.Snapshot<DeskImage> for DeskClient {
+    fn save(sut: Self) -> DeskImage { sut.image.clone() }
+    fn restore(mut sut: Self, move snap: DeskImage) {
+        sut.image = snap
+        sut.last = .Missing
+    }
+}
+
+priv fn record(mut im: DeskImage, d: Decision) -> Reply {
+    im.room = d.next.clone()
+    .Result(d.reason, d.event)
+}
+
+priv fn execute(mut im: DeskImage, a: RequestStep) -> Reply fails { verify.Refused } {
+    match a {
+        .Take | .TakeFresh | .Unready => {
+            if im.issued == 2 && im.saved.is_none() && a != RequestStep.Unready { fail verify.Refused {} }
+            let fresh = a == RequestStep.TakeFresh && im.issued == 1
+            let lease = ticket(im.issued + 1, fresh)
+            let d = start_claim(im.room, lease, a != RequestStep.Unready, 1)
+            if d.reason == Reason.Ok {
+                im.issued += 1
+                im.fresh = fresh
+                im.saved = .Some(bound(lease))
+            }
+            return record(mut im, d)
+        }
+        .Replay | .ChangeTask | .ChangeRepo | .OtherSession => {
+            let session = if a == RequestStep.OtherSession { "bob" } else { "alice" }
+            let task = if a == RequestStep.ChangeTask { "other" } else { "task" }
+            return .Query(booking(im.saved, im.room, "pool", session, task, a != RequestStep.ChangeRepo))
+        }
+        _ => {}
+    }
+    let .Some(saved) = im.saved.clone() else { fail verify.Refused {} }
+    match a {
+        .Resume | .Leave | .Retry => {
+            let command: Command = match a { .Resume => .Resume, .Leave => .Leave, _ => .Retry }
+            let advice = plan(saved, im.room, "pool", "alice", command)
+            let action: Action = match advice {
+                .Refresh => .Heartbeat,
+                .Return | .RecoverRelease => .Release,
+                .RecoverClaim => .Resume(true),
+                _ => return .Advice(advice),
+            }
+            let now: u64 = if action == Action.Heartbeat { 5 } else { 2 }
+            let d = act(im.room, saved.lease, action, now)
+            im.room = d.next.clone()
+            .Dispatched(advice, d.reason, d.event)
+        }
+        .ForeignReturn | .WrongToken | .WrongTask => {
+            let key = saved.lease.clone()
+            if a == RequestStep.ForeignReturn { key.owner = "bob" }
+            if a == RequestStep.WrongToken { key.token = "wrong" }
+            if a == RequestStep.WrongTask { key.task = "wrong" }
+            let action: Action = if a == RequestStep.WrongTask { .Resume(true) } else { .Release }
+            let d = act(im.room, key, action, 2)
+            record(mut im, d)
+        }
+        .ChangedSlot | .ChangedLease => {
+            // Probe a mismatched input in isolation. Rejection must preserve
+            // even the inconsistent snapshot that was passed to complete.
+            let slot = saved.clone()
+            let live = im.room.clone()
+            if a == RequestStep.ChangedSlot { slot.lease.id = "other" }
+            else { live.lease.id = "other" }
+            let c = complete(live, slot, saved, false, true, 3)
+            if c.decision.next != live || c.binding != Option.Some(slot) { return .Missing }
+            .Result(c.decision.reason, c.decision.event)
+        }
+        .ClaimOk | .ClaimError | .ReturnOk | .ReturnError | .OldResult => {
+            let expected = saved.clone()
+            if a == RequestStep.OldResult {
+                if im.issued != 2 || im.room.phase != Phase.Claiming { fail verify.Refused {} }
+                expected = bound(ticket(1, false))
+            }
+            let releasing = a == RequestStep.ReturnOk || a == RequestStep.ReturnError
+            let success = a != RequestStep.ClaimError && a != RequestStep.ReturnError
+            let c = complete(im.room, saved, expected, releasing, success, 3)
+            im.saved = c.binding.clone()
+            record(mut im, c.decision)
+        }
+        _ => fail verify.Refused {},
+    }
+}
+
+impl verify.Sut<Desk, RequestStep> for DeskClient {
+    fn reset(mut sut: Self) { sut = new_client() }
+    fn observe(sut: Self) -> Desk { projection(sut.image) }
+    fn apply(mut sut: Self, a: RequestStep) fails { verify.Refused } {
+        sut.last = .Missing
+        sut.last = execute(mut sut.image, a)?
+    }
+}
+
+priv fn correct_reply(s: Desk, a: RequestStep, client: DeskClient) -> bool {
+    let .Some(r) = rule(s, a) else { return false }
+    r.reply == client.last
+}
+
+priv fn check_graph(result: verify.Proof<RequestStep>, count: u64, transitions: u64) needs { std.test.Asserts } {
+    if result is .Violated { id, witness: .Edge { steps, .. }, .. } {
+        let path = id.text()
+        for a in steps {
+            path.push(" / ")
+            path.push(verify.Named.action_name(DeskModel {}, a))
+        }
+        std.test.fail_msg(path)
+    }
+    result.assert_proved()
+    if result is .Proved { stats: .Graph { states, edges, .. } } {
+        assert states == count
+        assert edges == transitions
+    } else { assert false }
+}
+
+test "desk_conformance" {
+    let sp = verify.spec<DeskModel, Desk, RequestStep>(DeskModel {})
+    let g = sp.explore(.{ name: "domain" })
+    assert g.states_len() == 17
+    assert g.generated_edges() == 287
+    let rejected: u64 = 0
+    let conflicts: u64 = 0
+    let unavailable: u64 = 0
+    let late: u64 = 0
+    for i in 0..g.states_len() {
+        let .Some(s) = g.get_cloned(i) else { assert false; return }
+        for a in requests() {
+            let .Some(r) = rule(s, a) else { unavailable += 1; continue }
+            if a == RequestStep.OldResult { late += 1 }
+            match r.reply {
+                .Result(reason, _) => if reason != Reason.Ok { rejected += 1; assert r.next == s },
+                .Query(.Conflict) | .Query(.Denied) => { conflicts += 1; assert r.next == s },
+                _ => {}
+            }
+        }
+    }
+    assert rejected == 161
+    assert conflicts == 42
+    assert unavailable == 53
+    assert late == 2
+    check_graph(sp.try_conform(g, mut new_client(), .{ name: "decisions" }), 17, 287)
+}
+
+test "desk_refinement" {
+    let sp = verify.spec<DeskModel, Desk, RequestStep>(DeskModel {})
+    let g = sp.explore(.{ name: "domain" })
+    let checked = sp.try_refine_out(g, mut new_client(), .{ name: "observations" },
+        { state: Desk => state }, { s: Desk, a: RequestStep, client: DeskClient => correct_reply(s, a, client) })
+    check_graph(checked, 25, 427)
+}
+
+test "desk_recovery" {
+    let client = new_client()
+    let history: Vec<Event> = []
+    let s = Desk {}
+    for a in [RequestStep.Take, RequestStep.ClaimError, RequestStep.Retry, RequestStep.ClaimOk,
+              RequestStep.Leave, RequestStep.ReturnOk, RequestStep.Take] {
+        let .Some(r) = rule(s, a) else { assert false; return }
+        let .Ok(reply) = try execute(mut client.image, a) else { assert false; return }
+        assert reply == r.reply && projection(client.image) == r.next
+        match reply {
+            .Result(.Ok, event) => history.push(event),
+            .Dispatched(_, .Ok, event) => history.push(event),
+            _ => { assert false; return }
+        }
+        s = r.next
+    }
+    assert history == [Event.ClaimStarted, Event.ClaimFailed, Event.ClaimResumed, Event.ClaimFinished,
+                       Event.ReleaseStarted, Event.Released, Event.ClaimStarted]
+    let before = verify.Snapshot.save(client)
+    assert before.saved == Option.Some(bound(ticket(2, false)))
+    let .Ok(reply) = try execute(mut client.image, .OldResult) else { assert false; return }
+    assert reply == Reply.Result(.NotOwner, .None)
+    assert client.image == before
+    let .Ok(done) = try execute(mut client.image, .ClaimOk) else { assert false; return }
+    assert done == Reply.Result(.Ok, .ClaimFinished)
+    assert client.image != before
+    verify.Snapshot.restore(mut client, before.clone())
+    assert client.image == before && projection(client.image) == s
+}

@@ -18,9 +18,12 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-def check(work, label, source, count, failures=(), diagnostic=None):
+def check(work, label, source, count, failures=(), diagnostic=None, filters=()):
     (work / "src/domain.blood").write_text(source)
-    result = subprocess.run([BLOOD, "test", "inn", "--engine", "vm"], cwd=work,
+    args = [BLOOD, "test", "inn", "--engine", "vm"]
+    for test in filters:
+        args.extend(["-k", test])
+    result = subprocess.run(args, cwd=work,
                             env=dict(os.environ, BLOOD_NO_VERDICT_CACHE="1"),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     log = result.stdout
@@ -35,7 +38,8 @@ def check(work, label, source, count, failures=(), diagnostic=None):
             ok &= bool(re.search(rf"^inn\.{test} .*\n  fail cases=1: .*{re.escape(detail)}", log, re.M))
     if not ok:
         raise SystemExit(f"{label}: unexpected result ({result.returncode})\n{log}")
-    print(f"{label}: {diagnostic or ', '.join(name for name, _ in failures) or 'pass'}", flush=True)
+    detail = diagnostic or ", ".join(f"{name} ({why})" for name, why in failures) or "pass"
+    print(f"{label}: {detail}", flush=True)
 
 
 def codec(work):
@@ -64,6 +68,60 @@ def codec(work):
     check(work, "restored codec", DOMAIN, 3)
 
 
+def decisions(work):
+    (work / "src/codec_tests.blood").unlink()
+    shutil.copy(ROOT / "src/refinement_tests.blood", work / "src")
+    shutil.copy(ROOT / "src/two_room_tests.blood", work / "src")
+    shutil.copytree(ROOT / "pkg/verify", work / "pkg/verify")
+    shutil.copy(ROOT / "workspace.blood", work)
+    (work / "src/package.blood").write_text(
+        'Package { name: "inn", version: "0.1.0", test_deps: [Dep { name: "verify" }] }\n'
+    )
+    tests = ("desk_conformance", "desk_refinement")
+    check(work, "original decisions", DOMAIN, 4)
+
+    def drift(label, mutant, op, steps):
+        failures = [(test, f"{suite} {op} conform.drift / {steps}")
+                    for test, suite in zip(tests, ("decisions", "observations"))]
+        check(work, label, mutant, 2, failures, filters=tests)
+
+    lost = replace_once(DOMAIN, "if decision.event == Event.Released",
+                        "if decision.event == Event.Released || decision.event == Event.ClaimFailed")
+    drift("drop the binding on failed claim", lost, "claim-error", "take / claim-error")
+    foreign = replace_once(DOMAIN, "room.lease.owner != lease.owner || ", "")
+    drift("allow a foreign return", foreign, "foreign-return", "take / foreign-return")
+
+    # The saved binding comparison and act's lease ID guard overlap.
+    one = replace_once(DOMAIN, "saved != expected || ", "")
+    # All one-room cases still pass, but the other room can present an
+    # identical lease. Only the comparison of the qualified bindings stops it.
+    check(work, "remove only the binding comparison", one, 4,
+          [("two_room_decisions", "accepted completion from the other room")])
+    stale = replace_once(one, " || room.lease.id != lease.id", "")
+    drift("allow a late claim result", stale, "old-result",
+          "take / claim-ok / leave / return-ok / take / old-result")
+
+    # This mutation leaves every projected state unchanged.
+    output = replace_once(DOMAIN, "if !identical { return .Conflict }",
+                          "if !identical { return .Denied }")
+    check(work, "wrong conflict reply", output, 2,
+          [("desk_refinement", "observations change-task conform.output / take / change-task")],
+          filters=tests)
+    # Both plans issue Release. Check the original plan as well as its effect.
+    plan = replace_once(DOMAIN, ".Leave => .Return,", ".Leave => .RecoverRelease,")
+    check(work, "confuse leave with recovery", plan, 2,
+          [("desk_refinement", "observations leave conform.output / take / claim-ok / leave")],
+          filters=tests)
+
+    # The shortest path to the second claim uses the original token. Only
+    # snapshot exploration tries its completion with the alternative token.
+    token = replace_once(DOMAIN, "if !success {", 'if !success || lease.token == "fresh" {')
+    check(work, "fail only after token rotation", token, 2,
+          [("desk_refinement", "observations claim-ok conform.drift / take / claim-ok / leave / "
+            "return-ok / take-fresh / claim-ok")], filters=tests)
+    check(work, "restored decisions", DOMAIN, 4)
+
+
 if __name__ == "__main__":
     if not BLOOD:
         raise SystemExit("Run make setup or set BLOOD to the compiler path")
@@ -74,3 +132,4 @@ if __name__ == "__main__":
         (work / "workspace.blood").write_text('Workspace { members: ["src"] }\n')
         (work / "src/package.blood").write_text('Package { name: "inn", version: "0.1.0" }\n')
         codec(work)
+        decisions(work)
