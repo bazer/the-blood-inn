@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -59,6 +60,73 @@ def wait_until(predicate):
     while not predicate():
         require(time.monotonic() < deadline, "test deadline exceeded")
         time.sleep(0.005)
+
+
+class Durable:
+    """Expected clean, single-reservation history across kills and recovery."""
+
+    def __init__(self, fixture):
+        self.x = fixture
+        self.main = fixture.git("rev-parse", "main")
+        self.settings = fixture.sql("SELECT * FROM settings")
+        self.token = None
+        self.prefix = []
+
+    def check(self, state, events, rid=None):
+        x = self.x
+        rid = x.check(state, events, rid)
+        require(x.sql("SELECT * FROM settings") == self.settings and
+                x.sql("SELECT * FROM checkouts") == [("repo-0", "server", str(x.room))],
+                "pool identity or checkout changed")
+        rows = x.sql("SELECT * FROM events ORDER BY sequence")
+        require(rows[:len(self.prefix)] == self.prefix, "committed history changed")
+        self.prefix = rows
+        history = []
+        for i, (row, kind) in enumerate(zip(rows, events, strict=True), 1):
+            at = row[1]
+            require(type(at) is int and at > 0, "invalid event time")
+            op = {"claim_started": "claim", "claim_resumed": "claim", "claimed": "",
+                  "release_started": "release", "released": "release"}[kind]
+            head = self.main if kind in ("claimed", "released") else ""
+            require(row == (i, at, kind, "repo-0", rid, "alice", "alice", op, "", head, None, None),
+                    f"wrong stored event at sequence {i}")
+            stamp = datetime.fromtimestamp(at / 1000, timezone.utc).isoformat(timespec="milliseconds")
+            history.append(dict(sequence=i, at=stamp.replace("+00:00", "Z"), event=kind,
+                                repository="server", checkout="repo-0", reservation_id=rid,
+                                owner="alice", task="alice", operation=op, id=None, error=None,
+                                head=head or None))
+        if state != "free":
+            if self.token is None:
+                self.token = x.sql("SELECT token FROM leases")[0][0]
+            require(all(re.fullmatch("[a-f0-9]{32}", value) for value in (rid, self.token)),
+                    "invalid reservation ID or token")
+            op = {"claiming": "claim", "claimed": "", "releasing": "release"}[state]
+            require(x.sql("SELECT * FROM leases") == [
+                ("repo-0", rid, "alice", self.token, "alice", rows[0][1], rows[-1][1],
+                 state, op, "", None)], "unexpected durable lease")
+            require(x.sql("SELECT * FROM sessions") == [
+                ("alice", self.settings[0][1], str(x.pool), "server", "repo-0", rid,
+                 "alice", self.token)], "unexpected durable binding")
+        require(x.call("history", "--details", "--include-heartbeats", who=None) == history[::-1],
+                "CLI history differs from committed events")
+        return rid
+
+
+def writers_available(x):
+    session, = x.db.parent.glob("session-*.db")
+    for path in (x.db, session, x.marker):
+        require(path.is_file(), "missing writer database")
+        with closing(sqlite3.connect(path, timeout=0)) as db:
+            db.execute("BEGIN IMMEDIATE")
+
+
+def marker_available(marker):
+    with marker.open("rb") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
 
 
 class Fixture:
@@ -126,6 +194,9 @@ class Fixture:
         require(self.sql("PRAGMA integrity_check") == [("ok",)] and
                 not self.sql("PRAGMA foreign_key_check"), "damaged registry")
         rows = self.sql("SELECT sequence,kind,owner,reservation_id,operation FROM events ORDER BY sequence")
+        completions = [(kind, reservation) for _, kind, _, reservation, _ in rows
+                       if kind in ("claimed", "released")]
+        require(len(completions) == len(set(completions)), "duplicate stored completion event")
         if rows and rid is None:
             rid = rows[0][3]
         ops = {"claim_started": "claim", "claim_resumed": "claim", "release_started": "release",
@@ -268,6 +339,7 @@ class Fixture:
                 (self.room / "notes").read_bytes() == b"ignored", "lost work during return")
 
     def crash(self, command, index, before):
+        durable = Durable(self)
         commits = index - int(before)
         booking = command == "book"
         if booking:
@@ -277,12 +349,15 @@ class Fixture:
             state = ["free", "claiming", "claimed"][commits]
         else:
             rid = self.call("book", "alice")["reservation_id"]
+            durable.check("claimed", CLAIM, rid)
             tip = self.topic()
             words = self.args("leave")
             events = CLAIM + RETURN[:commits]
             state = ["claimed", "releasing", "free"][commits]
         self.interrupt(words, index, before)
-        rid = self.check(state, events, rid)
+        writers_available(self)
+        require(marker_available(self.marker), "marker flock survived a quiescent kill")
+        rid = durable.check(state, events, rid)
         if not booking:
             require(self.git("branch", "--show-current") == ("topic" if index == 1 else "main"),
                     "Git switch at wrong boundary")
@@ -290,7 +365,7 @@ class Fixture:
             self.call("retry", who="bob", code=3, error="no_session")
             if booking:
                 self.call("book", "alice", code=4, error="session_pending")
-            self.check(state, events, rid)
+            durable.check(state, events, rid)
             recovered = self.call("retry")
             if booking:
                 require(recovered["reservation_id"] == rid, "claim changed")
@@ -307,13 +382,13 @@ class Fixture:
             else:
                 rid = claimed["reservation_id"]
                 events = CLAIM
-            self.check("claimed", events, rid)
+            durable.check("claimed", events, rid)
         if booking or commits == 0:
             self.call("leave")
             events = events + RETURN
         elif commits == 2:
             self.call("retry", code=3, error="no_session")
-        self.check("free", events, rid)
+        durable.check("free", events, rid)
         if not booking:
             self.check_topic(tip)
 
@@ -344,7 +419,9 @@ class Fixture:
         self.check_topic(saved)
 
     def child(self):
+        durable = Durable(self)
         rid = self.call("book", "alice")["reservation_id"]
+        durable.check("claimed", CLAIM, rid)
         tip = self.topic()
         hook = self.room / ".git/hooks/post-checkout"
         hook.write_text("""#!/bin/sh
@@ -359,14 +436,6 @@ done
         hook.chmod(0o700)
         started = CLAIM + ["release_started"]
 
-        def available():
-            with self.marker.open("rb") as file:
-                try:
-                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return False
-                return True
-
         with sp.Popen(self.args("leave"), cwd=self.root, env=self.env,
                       stdout=sp.PIPE, stderr=sp.PIPE) as p:
             try:
@@ -374,19 +443,21 @@ done
                 self.sql("BEGIN IMMEDIATE")  # Registry writer released during Git.
                 p.kill()
                 require(p.wait(timeout=5) == -signal.SIGKILL, "client escaped")
-                with closing(sqlite3.connect(self.marker, timeout=0)) as db:
-                    db.execute("BEGIN IMMEDIATE")
-                require(not available(), "child lost file lock")
+                writers_available(self)
+                require(not marker_available(self.marker), "child lost file lock")
+                durable.check("releasing", started, rid)
                 self.call("retry", code=3, error="busy")
-                self.check("releasing", started, rid)
+                durable.check("releasing", started, rid)
+                require(not marker_available(self.marker), "child exited during retry")
             finally:
                 (self.room / ".git/finish").touch()
                 if p.poll() is None:
                     p.kill()
-                p.communicate(timeout=10)
-                wait_until(available)
+                out, err = p.communicate(timeout=10)
+                wait_until(lambda: marker_available(self.marker))
+        require(not (out or err), "reply escaped during Git")
         self.call("retry")
-        self.check("free", started + RETURN, rid)
+        durable.check("free", started + RETURN, rid)
         self.check_topic(tip)
 
 
