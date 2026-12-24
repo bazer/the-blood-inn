@@ -87,7 +87,10 @@ def generate(steps, stale):
         for s in history:
             identity = 0 if s.rid is None else ids.setdefault(s.rid, len(ids) + 1)
             room = 0 if s.answer == "NoCheckout" else 1
-            lines.append(f"        recovery({s.owner}, {s.start}u64, {s.end}u64, .{s.answer}, {identity}, {room}),")
+            answer = f".{s.answer}"
+            if s.answer == "StaleClaim":
+                answer = f"delayed_result({identity}, {ids[steps[rebook].rid]})"
+            lines.append(f"        recovery({s.owner}, {s.start}u64, {s.end}u64, {answer}, {identity}, {room}),")
         return "\n".join([*lines, "    ], false)", "}", ""])
 
     # End each faulty history at the changed observation so later calls

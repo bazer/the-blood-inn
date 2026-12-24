@@ -1,0 +1,33 @@
+// Test-only entry point compiled beside the same domain as the CLI.
+// Arguments are ordered pairs of checkout name and observed availability.
+namespace inn
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() % 2 != 0 { return 2 }
+    let candidates: Vec<Candidate> = []
+    let lease = Lease { id: "fresh", owner: "alice", token: "synthetic", task: "scan" }
+    for i in 0..(args.len() / 2) {
+        let state = args[2*i+1]
+        let room = free_room()
+        if state == "held" {
+            room = Room {
+                phase: .Claimed, started: 1, updated: 2,
+                lease: Lease { id: "old", owner: "other", token: "prior", task: "held" },
+            }
+        } else if state != "ready" && state != "dirty" { return 2 }
+        candidates.push(Candidate { name: args[2*i].clone(), room, ready: state != "dirty" })
+    }
+    let result = match select_room(candidates, lease, 7) {
+        .NoCheckout => "no_checkout",
+        .Selected { name, decision } => {
+            let next = Room { phase: .Claiming, lease, started: 7, updated: 7 }
+            let expected = Decision { next, event: .ClaimStarted, reason: .Ok }
+            if decision != expected { return 3 }
+            name.clone()
+        },
+        .Stopped { .. } => return 4,
+    }
+    if (try std.sys.Stdio.write_out("$result\n")) is .Err { return 1 }
+    0
+}

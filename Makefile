@@ -59,7 +59,13 @@ handoff: build references
 
 storage: schema handoff
 
-.PHONY: formal induction
+.PHONY: formal induction scan rebooking
+scan: build
+	python3 tests/scan.py
+
+rebooking: build
+	python3 tests/rebooking.py
+
 induction: .tools/blood/blood pkg/verify/package.blood
 	python3 scripts/selection_proof.py
 
@@ -68,7 +74,7 @@ formal: verify induction
 	python3 scripts/booking_check.py
 	python3 scripts/mutations.py
 
-test: formal safety compare cli storage
+test: formal safety compare scan rebooking cli storage
 
 measure: .tools/blood/blood pkg/verify/package.blood
 	python3 scripts/measure.py

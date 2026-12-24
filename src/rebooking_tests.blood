@@ -36,8 +36,9 @@ impl verify.Model<Inventory, RecoveryOp> for RecoveryHistory {
     fn init(_m: Self, mut out: Vec<Inventory>) { out.push(Inventory {}) }
     fn actions(_m: Self, _s: Inventory, mut _out: Vec<RecoveryOp>) {}
     fn step(m: Self, s: Inventory, a: RecoveryOp) -> Option<Inventory> {
+        if a.owner == 0 { return .None }
         if a.answer is .NoCheckout {
-            if s.first.owner != 0 && (!m.two || s.second.owner != 0)
+            if a.room == 0 && a.id == 0 && s.first.owner != 0 && (!m.two || s.second.owner != 0)
                 && a.owner != s.first.owner && a.owner != s.second.owner { return .Some(s) }
             return .None
         }
@@ -62,7 +63,7 @@ impl verify.Model<Inventory, RecoveryOp> for RecoveryHistory {
             },
             .PendingReturn => if same && here.phase == .Returning { here } else { return .None },
             .Returned => if same && here.phase == .Returning { RecoverySlot { id: a.id } } else { return .None },
-            .StaleClaim => if here.retired == a.id && here.phase == .Claiming { here } else { return .None },
+            .StaleClaim => if here.retired == a.id && here.owner == a.owner && here.phase == .Claiming { here } else { return .None },
             .NoCheckout => return .None,
         }
         if a.room == 1 { .Some(Inventory { first: next, second: other }) }
@@ -94,6 +95,21 @@ priv fn rejects_recovery(move h: Vec<verify.Call<RecoveryOp>>, two: bool) -> boo
     let p = verify.spec<RecoveryHistory, Inventory, RecoveryOp>(RecoveryHistory { two }).try_linearizable(move h, name: "pool")
     if p is verify.Proof.Violated { id, .. } { return id.kind == verify.FailureKind.Linearizability }
     false
+}
+
+// Outside the independent specification, replay a delayed success against
+// the real completion function. Only the two normalized reservation IDs differ.
+priv fn delayed_result(previous: u64, current: u64) -> Outcome needs { std.test.Asserts } {
+    let lease = Lease { id: "$current", owner: "alice", token: "same", task: "alice" }
+    let live = Binding { pool: "pool", session: "alice", room: "repo-0", lease: lease.clone() }
+    let room = Room { phase: .Claiming, lease, started: 7, updated: 7 }
+    let old = Binding { lease: Lease { id: "$previous", ..live.lease.clone() }, ..live.clone() }
+    let result = complete(room, live, old, false, true, 8)
+    assert previous != current
+    assert result.binding == Option.Some(live.clone())
+    assert result.decision.next == room && result.decision.event == Event.None
+    if result.decision.reason == Reason.NotOwner { return .StaleClaim }
+    .Finish
 }
 
 test "rebooking uses one pool for two competing rooms" {
