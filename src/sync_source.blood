@@ -23,9 +23,11 @@ fn transport_source(source: str) -> bool {
     let scheme = transport_protocol(source)
     let prefix = "$scheme://"
     if !source.starts_with(prefix) {
+        if source.contains("://") { return false }
         let parts = source.split(":")
-        return parts.len() == 2 && !parts[0].contains("/") && !parts[0].contains("@@") &&
-            !parts[0].contains("@-") && safe_address(parts[0]) && safe_address(parts[1])
+        if parts.len() != 2 || parts[0].contains("/") || !safe_address(parts[1]) { return false }
+        let login = parts[0].split("@")
+        return login.len() <= 2 && safe_address(login[0]) && safe_address(login[login.len()-1])
     }
     let rest = source[prefix.len()..source.len()]
     let slash = rest.find("/") ?? 0

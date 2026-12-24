@@ -24,6 +24,12 @@ class Files(SimpleHTTPRequestHandler):
             if not isinstance(self.connection, ssl.SSLSocket):
                 raise  # An untrusted TLS handshake can close before the GET.
 
+    def translate_path(self, path):
+        # Expose only the bare repository, never TLS keys or the pool.
+        local = Path(super().translate_path(path))
+        bare = self.server.bare
+        return str(local if local.is_relative_to(bare) else bare / "missing")
+
     def log_message(self, fmt, *args):
         pass
 
@@ -105,6 +111,14 @@ class Transport(PoolCase):
         self.git("remote", "set-url", "origin", real + "wrong")
         self.call("book", "work", code=3)
         self.assertFalse(self.service.requests)
+        if real.startswith(("http://", "https://")):
+            self.git("remote", "set-url", "origin", real.replace("://", "://user:SECRET@"))
+            self.blocked("book", "private")
+            self.assertFalse(self.service.requests)
+            self.git("remote", "set-url", "origin", real)
+            self.assertEqual(self.call("retry")["state"], "claimed")
+            self.call("leave")
+            self.service.requests.clear()
         self.git("remote", "set-url", "origin", real)
         self.env["GIT_ALLOW_PROTOCOL"] = "file"
         rid = self.blocked("book", "work")

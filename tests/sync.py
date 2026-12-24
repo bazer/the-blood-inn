@@ -166,6 +166,28 @@ class Sync(PoolCase):
         self.assertEqual(self.call("retry")["head"], end)
         self.assertEqual(self.git("rev-parse", "topic"), topic)
 
+    def test_missing_remote_branch_cannot_use_cache(self):
+        self.create()
+        old = self.git("rev-parse", "HEAD")
+        new = self.advance()
+        self.git("fetch", "origin", "main")
+        self.git("update-ref", "-d", "refs/heads/main", cwd=self.server)
+        rid = self.blocked("book", "missing")
+        self.assertEqual(self.git("rev-parse", "HEAD"), old)
+        self.git("update-ref", "refs/heads/main", new, cwd=self.server)
+        self.assertEqual(self.call("retry")["reservation_id"], rid)
+        self.assertEqual(self.git("rev-parse", "HEAD"), new)
+
+    def test_upstream_rewind_preserves_base(self):
+        self.create()
+        old = self.git("rev-parse", "HEAD")
+        new = self.advance()
+        rid = self.call("book", "work")["reservation_id"]
+        self.git("update-ref", "refs/heads/main", old, cwd=self.server)
+        self.assertEqual(self.blocked("leave", reason="base_ahead"), rid)
+        self.assertEqual(self.git("rev-parse", "origin/main"), old)
+        self.assertEqual(self.git("rev-parse", "HEAD"), new)
+
     def test_on_book_no_return_fetch(self):
         self.create(mode="on-book")
         new = self.advance()

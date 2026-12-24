@@ -77,7 +77,7 @@ layer LocalGit: Git needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
         }
         cmd.env = .Some(git_env(source)?)
         cmd.args.push("--kill-after=1s")
-        cmd.args.push(if source == "" { "15s" } else { "120s" })
+        cmd.args.push(if argv[0] == "ls-remote" { "5s" } else if source == "" { "15s" } else { "120s" })
         if argv[0] == ":resolve" {
             cmd.args.push("/usr/bin/realpath")
             cmd.args.push("-m")
