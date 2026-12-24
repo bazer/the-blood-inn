@@ -1,6 +1,6 @@
 Package {
     name: "inn"
-    version: "0.1.0-rc.1"
+    version: "0.1.0"
     entry: "inn.main"
     test_deps: [Dep { name: "verify" }]
     ffi: Ffi {

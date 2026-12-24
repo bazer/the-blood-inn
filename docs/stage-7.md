@@ -133,7 +133,9 @@ make benchmark-check
 
 ## Collect a new run
 
-Use the stage 7 checkout on x86-64 Linux. In addition to the README tools,
+Use the [stage 7 checkout](https://github.com/bazer/the-blood-inn/tree/41a624e5421153679a3bd1049799291732309e55)
+on x86-64 Linux. The collector checks the exact 0.1.0-rc.1 source to keep
+the historical baseline reproducible. In addition to the README tools,
 provide current Rust and Cargo, Node.js, tar, gzip, curl and taskset.
 Keep the same absolute toolchain paths for setup and measurement. Cinch
 embeds its runtime source path. Use a new directory for the results.

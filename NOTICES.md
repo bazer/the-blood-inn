@@ -24,4 +24,4 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The candidate archive contains the license, third-party notices and Unicode license distributed with the Blood 0.0.22 runtime under notices/blood/.
+The release archive contains the license, third-party notices and Unicode license distributed with the Blood 0.0.22 runtime under notices/blood/.
