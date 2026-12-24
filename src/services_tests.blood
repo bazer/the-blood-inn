@@ -1,0 +1,42 @@
+namespace inn
+
+priv layer FailedGit: Git {
+    fn ongoing(_path: str) -> bool { false }
+    fn run(_argv: Vec<str>, _lock: str) -> str fails { Fault } {
+        fail fault("git_error", "simulated failure")
+    }
+}
+
+priv layer RefuseWrites: Registry {
+    fn query(_slot: i32, sql: str, _args: Vec<str>) -> Vec<str> fails { Fault } {
+        if sql.starts_with("INSERT INTO events") { fail fault("event", "simulated event failure") }
+        if sql == "COMMIT" { fail fault("commit", "simulated commit failure") }
+        fail storage_error()
+    }
+}
+
+test "a clock jump cannot transfer ownership" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let first = Lease { id: id()?, owner: "alice", token: "secret", task: "a" }
+        let room = start_claim(free_room(), first, true, now_ms()).next
+        std.sys.Clock.Test.advance(std.time.millis(86400000))
+        let second = Lease { id: "new", owner: "bob", token: "other", task: "b" }
+        assert now_ms() == 86400000
+        assert start_claim(room, second, true, now_ms()).reason == Reason.Reserved
+        std.sys.Clock.Test.reset()
+        assert now_ms() == 0
+        assert start_claim(room, second, true, now_ms()).reason == Reason.Reserved
+    }
+}
+
+test "Git and registry failures propagate through service boundaries" {
+    provide { FailedGit, RefuseWrites } {
+        assert (try perform("/test", "/marker", true)) is .Err
+        let lease = Lease { id: "1", owner: "alice", token: "secret", task: "a" }
+        let d = start_claim(free_room(), lease, true, 1)
+        let .Err(event) = try write_event(d, lease, Work {}, 1) else { fail storage_error() }
+        assert event.code == "event"
+        let .Err(save) = try commit(REG) else { fail storage_error() }
+        assert save.code == "commit"
+    }
+}

@@ -1,0 +1,62 @@
+namespace inn
+
+service Git {
+    fn ongoing(path: str) -> bool fails { Fault }
+    fn run(argv: Vec<str>, lock: str) -> str fails { Fault }
+}
+
+layer LocalGit: Git needs { std.sys.Process, std.sys.Fs } {
+    fn ongoing(path: str) -> bool fails { Fault } {
+        for entry in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-apply", "rebase-merge", "sequencer", "index.lock"] {
+            if std.sys.Fs.exists("$path/.git/$entry") ?? true { return true }
+        }
+        false
+    }
+
+    fn run(argv: Vec<str>, lock: str) -> str fails { Fault } {
+        // Keep the lock in the Git process itself, even if the CLI dies.
+        let cmd = std.sys.command(if lock == "" { "/usr/bin/git" } else { "/usr/bin/flock" })
+        cmd.env = .Some(["PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file"])
+        if lock != "" {
+            cmd.args = ["-n", "-F", lock.clone(), "/usr/bin/git"]
+        }
+        for arg in argv { cmd.args.push(arg.clone()) }
+        let out = try { std.sys.Process.run(cmd)? } catch { _ => fail fault("git_error", "Local Git command failed.") }
+        out.stdout.trim()
+    }
+}
+
+fn branch(path: str) -> str needs { Git } fails { Fault } {
+    Git.run(["-C", path.clone(), "symbolic-ref", "--short", "HEAD"], "")?
+}
+
+fn git_head(path: str) -> str needs { Git } fails { Fault } {
+    Git.run(["-C", path.clone(), "rev-parse", "--verify", "HEAD"], "")?
+}
+
+fn clean(path: str) -> bool needs { Git } fails { Fault } {
+    Git.run(["-C", path.clone(), "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"], "")? == ""
+}
+
+struct Work { head: str = "", error: str = "" }
+
+fn inspect_room(path: str, allow_topic: bool) -> str needs { Git } fails { Fault } {
+    if Git.run(["-C", path.clone(), "rev-parse", "--show-toplevel"], "")? != path { return "wrong_checkout" }
+    if Git.ongoing(path)? { return "git_in_progress" }
+    if !clean(path)? { return "dirty_checkout" }
+    let current = branch(path) ?? ""
+    if current == "" { return "detached_head" }
+    if !allow_topic && current != "main" { return "wrong_branch" }
+    ""
+}
+
+fn perform(path: str, marker: str, releasing: bool) -> Work needs { Git } fails { Fault } {
+    let before = inspect_room(path, releasing)?
+    if before != "" { return Work { error: before.clone() } }
+    if releasing && branch(path)? != "main" {
+        let _ = Git.run(["-C", path.clone(), "switch", "--no-overwrite-ignore", "--no-guess", "main"], marker)?
+        let after = inspect_room(path, false)?
+        if after != "" { return Work { error: after.clone() } }
+    }
+    Work { head: git_head(path)? }
+}

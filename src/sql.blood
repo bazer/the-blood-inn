@@ -1,0 +1,87 @@
+namespace inn
+
+extern service Native {
+    fn private_mode() = "inn_private"
+    fn dir(path: [u8], private_mode: i32) -> i32 = "inn_dir"
+    fn file(path: [u8]) -> i32 = "inn_file"
+    fn idle(path: [u8]) -> i32 = "inn_idle"
+    fn connect(slot: i32, path: [u8], create: i32) -> i32 = "inn_open"
+    fn attached() -> i32 = "inn_attached"
+    fn close_all() = "inn_close_all"
+    fn prepare(slot: i32, sql: [u8], count: u64) -> i32 = "inn_prepare"
+    fn bind(index: u64, x: [u8]) -> i32 = "inn_bind"
+    fn step() -> i32 = "inn_step"
+    fn column(index: i32, mut out: [u8]) -> i32 = "inn_column"
+    fn done() = "inn_done"
+}
+
+struct Fault { code: str, message: str, status: u8 = 3, details: str = "" }
+
+fn fault(code: str, message: str) -> Fault {
+    Fault { code: code.clone(), message: message.clone() }
+}
+
+fn storage_error() -> Fault {
+    fault("storage_error", "Cannot read or commit the private pool registry.")
+}
+
+fn busy() -> Fault {
+    fault("busy", "Room or session is busy. Wait for the previous process to finish.")
+}
+
+const REG: i32 = 0
+const MARK: i32 = 1
+const SESSION: i32 = 2
+
+service Registry {
+    fn query(slot: i32, sql: str, args: Vec<str>) -> Vec<str> fails { Fault }
+}
+
+layer SQLite: Registry needs { Native } {
+    fn query(slot: i32, sql: str, args: Vec<str>) -> Vec<str> fails { Fault } {
+        defer Native.done()
+        if Native.prepare(slot, sql, args.len()) == 0 { fail storage_error() }
+        for i in 0..args.len() {
+            if Native.bind(i + 1, args[i]) == 0 { fail storage_error() }
+        }
+        let count = Native.step()
+        if count == -2 { fail busy() }
+        if count < 0 { fail storage_error() }
+        let row: Vec<str> = []
+        for i in 0..count.to_u64() {
+            let buffer: Vec<u8> = []
+            let length = Native.column(i.to_i32(), mut buffer.items.slice_mut(0, 0))
+            if length < 0 || length > 1048576 { fail storage_error() }
+            for _ in 0..length.to_u64() { buffer.push(0) }
+            if Native.column(i.to_i32(), mut buffer.items.slice_mut(0, length.to_u64())) != length { fail storage_error() }
+            let value = try std.text.from_utf8(buffer)
+            let .Ok(text) = value else { fail storage_error() }
+            row.push(text.clone())
+        }
+        if count > 0 && Native.step() != 0 { fail storage_error() }
+        row
+    }
+}
+
+fn exec_sql(slot: i32, sql: str, args: Vec<str>) needs { Registry } fails { Fault } {
+    let _ = Registry.query(slot, sql, args)?
+}
+
+fn scalar(slot: i32, sql: str, args: Vec<str>) -> str needs { Registry } fails { Fault } {
+    let row = Registry.query(slot, sql, args)?
+    if row.len() != 1 { fail storage_error() }
+    row[0].clone()
+}
+
+fn connect(slot: i32, path: str, create: bool) needs { Native, Registry } fails { Fault } {
+    if Native.connect(slot, path, if create { 1 } else { 0 }) != 1 { fail storage_error() }
+    exec_sql(slot, "PRAGMA foreign_keys=ON", [])?
+}
+
+fn begin(slot: i32) needs { Registry } fails { Fault } {
+    exec_sql(slot, "BEGIN IMMEDIATE", [])?
+}
+
+fn commit(slot: i32) needs { Registry } fails { Fault } {
+    exec_sql(slot, "COMMIT", [])?
+}

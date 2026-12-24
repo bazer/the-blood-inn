@@ -1,0 +1,453 @@
+namespace inn
+
+priv fn example_lease() -> Lease {
+    Lease { id: "reservation-1", owner: "alice", token: "synthetic", task: "feature" }
+}
+
+priv fn held(p: Phase) -> Room {
+    Room { phase: p, lease: example_lease(), started: 1, updated: 2 }
+}
+
+priv fn phases() -> [Phase; 5] {
+    [Phase.Claiming, Phase.Claimed, Phase.Releasing, Phase.BlockedClaim, Phase.BlockedRelease]
+}
+
+priv fn actions() -> [Action; 8] {
+    [Action.Heartbeat, Action.Release, Action.Resume(true), Action.Resume(false),
+     Action.Finish { releasing: false, success: true }, Action.Finish { releasing: false, success: false },
+     Action.Finish { releasing: true, success: true }, Action.Finish { releasing: true, success: false }]
+}
+
+priv fn refused(before: Room, why: Reason) -> Decision {
+    Decision { next: before.clone(), event: .None, reason: why }
+}
+
+priv fn applied(p: Phase, event: Event) -> Decision {
+    Decision { next: Room { updated: 7, ..held(p) }, event, reason: .Ok }
+}
+
+priv fn released() -> Decision {
+    Decision { next: free_room(), event: .Released, reason: .Ok }
+}
+
+priv fn finish_case(p: Phase, releasing: bool, success: bool) -> Decision {
+    act(held(p), example_lease(), Action.Finish { releasing, success }, 7)
+}
+
+test "domain_no_takeover" {
+    for p in phases() {
+        let room = held(p)
+        for ready in [true, false] {
+            let other = Lease { owner: "bob", id: "new", ..example_lease() }
+            assert start_claim(room, other, ready, 999999) == refused(room, .Reserved)
+            assert start_claim(room, example_lease(), ready, 3) == refused(room, .Reserved)
+        }
+    }
+}
+
+test "domain_rejection_preserves_state" {
+    let free = free_room()
+    let room = held(.Claimed)
+    let lease = example_lease()
+    assert start_claim(free, free.lease, true, 7) == refused(free, .InvalidLease)
+    assert start_claim(free, lease, false, 7) == refused(free, .NotReady)
+    assert start_claim(room, lease, true, 7) == refused(room, .Reserved)
+    assert act(room, free.lease, .Heartbeat, 7) == refused(room, .NotOwner)
+    assert act(room, lease, .Resume(true), 7) == refused(room, .CannotResume)
+    assert finish_case(.Claimed, false, true) == refused(room, .UnexpectedResult)
+}
+
+test "domain_wrong_owner" {
+    let other = Lease { owner: "bob", ..example_lease() }
+    for p in phases() {
+        for a in actions() {
+            assert act(held(p), other, a, 7) == refused(held(p), .NotOwner)
+        }
+    }
+}
+
+test "domain_wrong_token" {
+    for owner in ["alice", "bob"] {
+        let other = Lease { owner: owner.clone(), token: "other", ..example_lease() }
+        for p in phases() {
+            for a in actions() {
+                assert act(held(p), other, a, 7) == refused(held(p), .NotOwner)
+            }
+        }
+    }
+}
+
+test "domain_heartbeat_only_refreshes_time" {
+    for p in phases() {
+        assert act(held(p), example_lease(), .Heartbeat, 7) == applied(p, .HeartbeatRecorded)
+    }
+}
+
+test "domain_start_claim" {
+    let expected = Room { phase: .Claiming, lease: example_lease(), started: 7, updated: 7 }
+    assert start_claim(free_room(), example_lease(), true, 7) == Decision { next: expected, event: .ClaimStarted, reason: .Ok }
+}
+
+test "domain_unready_cannot_start" {
+    assert start_claim(free_room(), example_lease(), false, 7) == refused(free_room(), .NotReady)
+}
+
+test "domain_claim_succeeds" {
+    assert finish_case(.Claiming, false, true) == applied(.Claimed, .ClaimFinished)
+}
+
+test "domain_begin_release" {
+    for p in phases() {
+        assert act(held(p), example_lease(), .Release, 7) == applied(.Releasing, .ReleaseStarted)
+    }
+}
+
+test "domain_release_succeeds" {
+    assert finish_case(.Releasing, true, true) == released()
+}
+
+test "domain_failure_retains_lease" {
+    assert finish_case(.Claiming, false, false) == applied(.BlockedClaim, .ClaimFailed)
+    assert finish_case(.Releasing, true, false) == applied(.BlockedRelease, .ReleaseFailed)
+}
+
+test "domain_resume_after_crash" {
+    let room = held(.Claiming)
+    assert act(room, example_lease(), .Resume(true), 7) == applied(.Claiming, .ClaimResumed)
+    assert act(room, example_lease(), .Resume(false), 7) == refused(room, .NotReady)
+}
+
+test "domain_resume_after_failure" {
+    let room = held(.BlockedClaim)
+    assert act(room, example_lease(), .Resume(true), 7) == applied(.Claiming, .ClaimResumed)
+    assert act(room, example_lease(), .Resume(false), 7) == refused(room, .NotReady)
+}
+
+test "domain_wrong_task" {
+    let other = Lease { task: "other", ..example_lease() }
+    for p in phases() {
+        for ready in [true, false] {
+            assert act(held(p), other, .Resume(ready), 7) == refused(held(p), .CannotResume)
+        }
+    }
+}
+
+test "domain_lease_lifetime" {
+    for p in phases() {
+        for a in actions() {
+            for authorized in [true, false] {
+                let key = example_lease()
+                if !authorized { key.id = "past" }
+                let d = act(held(p), key, a, 7)
+                if authorized && p == Phase.Releasing && a == (Action.Finish { releasing: true, success: true }) {
+                    assert d == released()
+                } else {
+                    assert d.next.phase != Phase.Free
+                    assert d.next.lease == example_lease()
+                    assert d.next.started == 1
+                }
+            }
+        }
+    }
+}
+
+test "domain_phase_roundtrip" {
+    for p in phases() {
+        assert decode_phase(state_name(p), operation(p)) == Option.Some(p)
+    }
+    assert decode_phase("blocked", "release") == Option.Some(Phase.BlockedRelease)
+    assert decode_phase("blocked", "claim") == Option.Some(Phase.BlockedClaim)
+    assert decode_phase("blocked", "") == Option.None
+    assert decode_phase("claiming", "release") == Option.None
+    assert decode_phase("free", "") == Option.Some(Phase.Free)
+}
+
+test "domain_free_rejects_actions" {
+    for a in actions() {
+        assert act(free_room(), example_lease(), a, 7) == refused(free_room(), .NotOwner)
+    }
+}
+
+test "domain_invalid_lease_rejected" {
+    for bad in ["", " \t"] {
+        for lease in [Lease { id: bad.clone(), ..example_lease() }, Lease { owner: bad.clone(), ..example_lease() },
+                      Lease { token: bad.clone(), ..example_lease() }, Lease { task: bad.clone(), ..example_lease() }] {
+            for ready in [true, false] {
+                assert start_claim(free_room(), lease, ready, 7) == refused(free_room(), .InvalidLease)
+            }
+        }
+    }
+}
+
+test "domain_wrong_completion_rejected" {
+    for ok in [true, false] {
+        assert finish_case(.Claiming, true, ok) == refused(held(.Claiming), .UnexpectedResult)
+        assert finish_case(.Releasing, false, ok) == refused(held(.Releasing), .UnexpectedResult)
+    }
+}
+
+test "domain_blocked_needs_retry" {
+    for p in [Phase.BlockedClaim, Phase.BlockedRelease] {
+        for release in [true, false] {
+            for ok in [true, false] {
+                assert finish_case(p, release, ok) == refused(held(p), .UnexpectedResult)
+            }
+        }
+    }
+}
+
+test "domain_duplicate_completion_rejected" {
+    let claimed = finish_case(.Claiming, false, true).next
+    for release in [true, false] {
+        for ok in [true, false] {
+            let a = Action.Finish { releasing: release, success: ok }
+            assert act(claimed, example_lease(), a, 7) == refused(claimed, .UnexpectedResult)
+        }
+    }
+}
+
+priv fn unavailable(seed: u64) -> Vec<Candidate> {
+    let xs = Vec<Candidate>.new()
+    for i in 0..(seed % 101) {
+        let n = (seed % 11 + i * 7) % 11
+        let room = if n == 10 { free_room() } else { held(phases()[n % 5]) }
+        xs.push(Candidate { name: "skip-$i", room, ready: n < 5 })
+    }
+    xs
+}
+
+priv fn winner() -> Candidate {
+    Candidate { name: "winner", room: free_room(), ready: true }
+}
+
+priv fn selection(lease: Lease) -> Selection {
+    let room = Room { phase: .Claiming, lease: lease.clone(), started: 7, updated: 7 }
+    Selection.Selected { name: "winner", decision: Decision { next: room, reason: .Ok, event: .ClaimStarted } }
+}
+
+test "domain_auto_skips_unavailable" (seed: u64) {
+    let xs = unavailable(seed)
+    xs.push(winner())
+    let lease = Lease { id: "fresh-$seed", ..example_lease() }
+    assert select_room(xs, lease, 7) == selection(lease)
+}
+
+test "domain_auto_exhausted" (seed: u64) {
+    let xs = unavailable(seed)
+    assert select_room(xs, example_lease(), 7) == Selection.NoCheckout
+}
+
+test "domain_auto_stops_at_first_ready" (seed: u64) {
+    let xs = Vec<Candidate>.new()
+    xs.push(winner())
+    for i in 0..(seed % 101) {
+        xs.push(Candidate { name: "later-$i", room: free_room(), ready: i % 2 == 0 })
+    }
+    assert select_room(xs, example_lease(), 7) == selection(example_lease())
+    assert select_room(xs, free_room().lease, 7) == Selection.Stopped(Reason.InvalidLease)
+}
+
+priv fn example_binding() -> Binding {
+    Binding { pool: "pool", session: "alice", room: "repo/room", lease: example_lease() }
+}
+
+priv fn commands() -> [Command; 3] {
+    [Command.Resume, Command.Leave, Command.Retry]
+}
+
+test "domain_no_second_search" {
+    for p in phases() {
+        for allowed in [true, false] {
+            for identical in [true, false] {
+                assert repeat_booking(allowed, identical, p) != Booking.Search
+            }
+        }
+    }
+}
+
+test "domain_saved_stops_booking" {
+    for p in phases() {
+        for allowed in [true, false] {
+            for same_task in [true, false] {
+                for same_repo in [true, false] {
+                    let session = if allowed { "alice" } else { "bob" }
+                    let task = if same_task { "feature" } else { "other" }
+                    let got = booking(.Some(example_binding()), held(p), "pool", session, task, same_repo)
+                    assert got == repeat_booking(allowed, same_task && same_repo, p)
+                }
+            }
+        }
+    }
+    assert booking(.Some(example_binding()), free_room(), "pool", "alice", "feature", true) == Booking.Denied
+    assert booking(.None, free_room(), "pool", "alice", "feature", true) == Booking.Search
+}
+
+test "domain_identical_booking" {
+    assert repeat_booking(true, true, .Claimed) == Booking.Reuse
+    assert repeat_booking(true, false, .Claimed) == Booking.Conflict
+    assert repeat_booking(true, true, .BlockedRelease) == Booking.Recover
+}
+
+test "domain_foreign_session" {
+    for p in phases() {
+        for c in commands() {
+            assert plan(example_binding(), held(p), "pool", "bob", c) == Plan.Denied
+        }
+    }
+}
+
+test "domain_stale_reservation" {
+    for p in phases() {
+        let room = held(p)
+        room.lease.id = "new"
+        for c in commands() {
+            assert plan(example_binding(), room, "pool", "alice", c) == Plan.Denied
+        }
+        assert booking(.Some(example_binding()), room, "pool", "alice", "feature", true) == Booking.Denied
+    }
+}
+
+test "domain_binding_lifetime" {
+    let saved = example_binding()
+    for p in phases() {
+        for release in [true, false] {
+            for ok in [true, false] {
+                let result = complete(held(p), saved, saved, release, ok, 7)
+                if p == Phase.Releasing && release && ok {
+                    assert result.binding == Option.None
+                } else {
+                    assert result.binding == Option.Some(example_binding())
+                }
+            }
+        }
+    }
+}
+
+test "domain_completion" {
+    let saved = example_binding()
+    for p in phases() {
+        for release in [true, false] {
+            for ok in [true, false] {
+                assert complete(held(p), saved, saved, release, ok, 7).decision == finish_case(p, release, ok)
+            }
+        }
+    }
+}
+
+test "domain_reuse_claimed" {
+    assert booking(.Some(example_binding()), held(.Claimed), "pool", "alice", "feature", true) == Booking.Reuse
+}
+
+test "domain_foreign_completion" {
+    let old = example_binding()
+    for p in [Phase.Claiming, Phase.Releasing] {
+        let live = held(p)
+        live.lease.id = "new"
+        let current = example_binding()
+        current.lease.id = "new"
+        for ok in [true, false] {
+            let delayed = complete(live, current, old, p == Phase.Releasing, ok, 7)
+            assert delayed.decision == refused(live, .NotOwner)
+            assert delayed.binding == Option.Some(current.clone())
+            // Even two matching saved copies cannot authorize a different live ID.
+            let stale = complete(live, old, old, p == Phase.Releasing, ok, 7)
+            assert stale.decision == refused(live, .NotOwner)
+            assert stale.binding == Option.Some(old.clone())
+            // An unchanged lease with a replaced session must fail independently.
+            let foreign = Binding { session: "bob", ..example_binding() }
+            let replaced = complete(held(p), foreign, old, p == Phase.Releasing, ok, 7)
+            assert replaced.decision == refused(held(p), .NotOwner)
+            assert replaced.binding == Option.Some(foreign.clone())
+        }
+    }
+}
+
+test "domain_wrong_pool" {
+    assert !same_key(example_binding(), "other", "alice")
+    for c in commands() {
+        assert plan(example_binding(), held(.Claimed), "other", "alice", c) == Plan.Denied
+    }
+}
+
+test "domain_different_name" {
+    for pool in ["pool", "other"] {
+        assert !same_key(example_binding(), pool, "bob")
+    }
+}
+
+test "domain_wrong_session_name" {
+    for pool in ["pool", "other"] {
+        assert !verified(example_binding(), held(.Claimed), pool, "bob")
+        assert booking(.Some(example_binding()), held(.Claimed), pool, "bob", "feature", true) == Booking.Denied
+    }
+}
+
+test "domain_command_dispatch" {
+    let saved = example_binding()
+    assert plan(saved, held(.Claimed), "pool", "alice", .Resume) == Plan.Refresh
+    assert plan(saved, held(.Claimed), "pool", "alice", .Leave) == Plan.Return
+    assert plan(saved, held(.Claimed), "pool", "alice", .Retry) == Plan.NothingPending
+    for p in [Phase.Claiming, Phase.BlockedClaim, Phase.Releasing, Phase.BlockedRelease] {
+        assert plan(saved, held(p), "pool", "alice", .Resume) == Plan.NeedsRetry
+        assert plan(saved, held(p), "pool", "alice", .Leave) == Plan.NeedsRetry
+        let expected = if p is .Claiming | .BlockedClaim { Plan.RecoverClaim } else { Plan.RecoverRelease }
+        assert plan(saved, held(p), "pool", "alice", .Retry) == expected
+    }
+}
+
+priv fn clean_git() -> GitSnapshot {
+    GitSnapshot {
+        branch: "main", local_issue: "", tracking_issue: "",
+        head: "expected", base: "expected", tip: "expected", ahead: "0", behind: "0",
+    }
+}
+
+test "domain_local_problem" {
+    let s = GitSnapshot { local_issue: "dirty_checkout", tracking_issue: "remote_changed", branch: "topic", ..clean_git() }
+    assert preflight(s, "main") == "dirty_checkout"
+    assert verify_sync(s, "main", "other") == "dirty_checkout"
+}
+
+test "domain_tracking_problem" {
+    let s = GitSnapshot { tracking_issue: "remote_changed", branch: "topic", ..clean_git() }
+    assert preflight(s, "main") == "remote_changed"
+    assert verify_sync(s, "main", "other") == "remote_changed"
+}
+
+test "domain_wrong_branch" {
+    assert preflight(clean_git(), "main") == ""
+    let s = GitSnapshot { branch: "topic", ..clean_git() }
+    assert preflight(s, "main") == "wrong_branch"
+    assert verify_sync(s, "main", "expected") == "wrong_branch"
+}
+
+test "domain_wrong_revision" {
+    assert verify_sync(clean_git(), "main", "expected") == ""
+    let s = GitSnapshot { head: "other", ..clean_git() }
+    assert verify_sync(s, "main", "expected") == "sync_incomplete"
+}
+
+test "domain_wrong_base" {
+    for head in ["expected", "other"] {
+        let s = GitSnapshot { head: head.clone(), base: "other", ..clean_git() }
+        assert verify_sync(s, "main", "expected") == "sync_incomplete"
+    }
+}
+
+test "domain_wrong_tip" {
+    for head in ["expected", "other"] {
+        for base in ["expected", "other"] {
+            let s = GitSnapshot { head: head.clone(), base: base.clone(), tip: "other", ..clean_git() }
+            assert verify_sync(s, "main", "expected") == "sync_incomplete"
+        }
+    }
+}
+
+test "domain_incomplete" {
+    for count in ["", "1", "?"] {
+        let ahead = GitSnapshot { ahead: count.clone(), ..clean_git() }
+        let behind = GitSnapshot { behind: count.clone(), ..clean_git() }
+        assert verify_sync(ahead, "main", "expected") == "sync_incomplete"
+        assert verify_sync(behind, "main", "expected") == "sync_incomplete"
+    }
+}

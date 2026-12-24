@@ -1,0 +1,3 @@
+{"operation": "book", "client": "cinch", "session": "bob", "task": "bob", "result": "no_checkout", "reservation_id": null, "begin": 264331790387043, "end": 264331806427940}
+{"operation": "book", "client": "cinch", "session": "alice", "task": "alice", "result": "indeterminate", "reservation_id": null, "begin": 264331790441154, "end": 264331883524135}
+{"operation": "book", "client": "cinch", "session": "alice", "task": "alice", "result": "claimed", "reservation_id": "878f42216eac052993b67fe7cc7db45a", "begin": 264331916165043, "end": 264331927219715}

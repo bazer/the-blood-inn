@@ -1,0 +1,10 @@
+Package {
+    name: "inn"
+    version: "0.1.0"
+    entry: "inn.main"
+    test_deps: [Dep { name: "verify" }]
+    ffi: Ffi {
+        symbols: ["inn_*"]
+        common: Link { c_sources: ["platform.c"], libs: ["sqlite3"] }
+    }
+}
