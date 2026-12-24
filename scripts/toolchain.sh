@@ -20,3 +20,4 @@ mkdir -p .tools/blood
 tar -xzf .tools/compiler.tar.gz -C .tools/blood
 tar -xzf .tools/source.tar.gz --strip-components=1 "blood-$version/pkg/verify"
 .tools/blood/blood --version
+touch .tools/blood/blood pkg/verify/package.blood

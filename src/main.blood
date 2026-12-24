@@ -75,7 +75,7 @@ fn cli(args: Vec<str>) -> str needs { Native, Registry, Git, std.sys.Env, std.sy
     }
     let req = parse(args)?
     let parent = std.sys.Env.var("BLOOD_INN_TEST_ROOT") ?? ""
-    if parent == "" || parent == "/" || Native.dir(parent, 1) != 1 || (std.path.parent(req.root) ?? "") != parent || !safe_name(basename(req.root)) {
+    if parent == "" || parent == "/" || Native.dir(parent, 1) != 1 || req.root != "$parent/${basename(req.root)}" || !safe_name(basename(req.root)) {
         fail fault("invalid_pool", "Use an absolute pool path directly under a private BLOOD_INN_TEST_ROOT.")
     }
     Native.private_mode()

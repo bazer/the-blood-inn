@@ -14,6 +14,7 @@
 
 static sqlite3 *db[4];
 static sqlite3_stmt *stmt;
+static int probe = -1;
 
 static int name(char out[PATH_MAX], const char *s, size_t n) {
     if (!n || n >= PATH_MAX || memchr(s, 0, n)) return 0;
@@ -45,16 +46,24 @@ int32_t inn_file(const char *s, size_t n) {
     return name(p, s, n) && secure_file(p, 0);
 }
 
-// Probe before opening SQLite on the marker. Closing another descriptor
-// for the same inode while SQLite holds a POSIX lock can drop that lock.
+// Probe after taking the SQLite writer. Retain the descriptor until SQLite
+// has closed, since closing it now would release process-wide POSIX locks.
 int32_t inn_idle(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!name(p, s, n) || !secure_file(p, 0)) return 0;
-    int fd = open(p, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return 0;
-    int ok = !flock(fd, LOCK_EX | LOCK_NB);
-    close(fd);
-    return ok;
+    if (probe >= 0) return 0;
+    probe = open(p, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    if (probe < 0 || flock(probe, LOCK_EX | LOCK_NB)) return 0;
+    return !flock(probe, LOCK_UN);
+}
+
+int32_t inn_attached(void) {
+    for (int i = 0; i < 4; i++) {
+        int moved = 0;
+        if (db[i] && (sqlite3_file_control(db[i], "main", SQLITE_FCNTL_HAS_MOVED, &moved)
+                      != SQLITE_OK || moved)) return 0;
+    }
+    return 1;
 }
 
 int32_t inn_open(int32_t slot, const char *s, size_t n, int32_t create) {
@@ -86,13 +95,15 @@ void inn_close_all(void) {
         sqlite3_close(db[i]); // also rolls back any uncommitted transaction
         db[i] = NULL;
     }
+    if (probe >= 0) close(probe);
+    probe = -1;
 }
 
 int32_t inn_prepare(int32_t slot, const char *s, size_t n, uint64_t count) {
     if (slot < 0 || slot >= 4 || !db[slot] || stmt || !n || n > INT_MAX) return 0;
     const char *tail;
     return sqlite3_prepare_v2(db[slot], s, (int)n, &stmt, &tail) == SQLITE_OK &&
-           stmt && tail == s + n && sqlite3_bind_parameter_count(stmt) == count;
+           stmt && tail == s + n && (uint64_t)sqlite3_bind_parameter_count(stmt) == count;
 }
 
 int32_t inn_bind(uint64_t index, const char *s, size_t n) {

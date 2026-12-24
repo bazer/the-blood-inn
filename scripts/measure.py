@@ -36,7 +36,7 @@ def measure(blood, tmp):
     executable = work / "git-blood"
     build = ("build", "inn.main", "--dev", "-o", executable.name)
     timings = {}
-    env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"))
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"))
 
     def run(label, *args, error=False):
         if args == build:
@@ -59,7 +59,7 @@ def measure(blood, tmp):
     run("cold_build", *build)
     run("warm_build", *build)
     source.write_text(edited)
-    run("body_edit", *build)
+    run("help_edit", *build)
     if EDIT.encode() not in executable.read_bytes():
         raise SystemExit("Edited usage string missing from built executable")
     source.write_text(broken)
@@ -70,7 +70,7 @@ def measure(blood, tmp):
         raise SystemExit("Repaired executable missing edited usage string")
     source.write_text(original)
     run("check", "check")
-    run("test", "test", "src")
+    run("test", "test", "inn")
     return timings
 
 

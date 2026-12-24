@@ -1,0 +1,42 @@
+BLOOD ?= .tools/blood/blood
+export BLOOD
+.DEFAULT_GOAL := build
+.NOTPARALLEL:
+.PHONY: setup references build check verify safety compare test measure
+
+setup:
+	./scripts/toolchain.sh
+
+references:
+	./scripts/references.sh
+
+.tools/blood/blood pkg/verify/package.blood: scripts/toolchain.sh
+	./scripts/toolchain.sh
+
+check: .tools/blood/blood pkg/verify/package.blood
+	$(BLOOD) check inn
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsyntax-only src/platform.c
+
+# Blood owns incremental invalidation. Invalidate the launch target before
+# starting a build so a failed compile cannot leave a stale executable.
+build: .tools/blood/blood pkg/verify/package.blood
+	mkdir -p bin
+	rm -f bin/git-blood bin/git-blood.new
+	$(BLOOD) build inn.main --dev -o bin/git-blood.new
+	mv bin/git-blood.new bin/git-blood
+
+verify: check
+	./scripts/verify.sh tests/histories
+	$(BLOOD) test inn -k domain_auto --seeds 0:101
+
+safety: build
+	python3 tests/safety.py
+
+compare: build references
+	python3 tests/compare.py inn cinch blood --histories .tools/history
+	./scripts/verify.sh .tools/history
+
+test: verify safety compare
+
+measure: .tools/blood/blood pkg/verify/package.blood
+	python3 scripts/measure.py

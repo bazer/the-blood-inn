@@ -83,6 +83,7 @@ fn invalid_pool() -> Fault {
 
 fn validate(p: Pool) needs { Native, Registry } fails { Fault } {
     if Native.dir(p.path, 0) != 1 || Native.dir("${p.path}/.git", 0) != 1 || Native.file(p.marker) != 1 { fail invalid_pool() }
+    if Native.attached() != 1 { fail invalid_pool() }
     let match_pool = scalar(REG, "SELECT count(*) FROM settings s,checkouts c JOIN repositories r ON r.name=c.repository WHERE s.id=? AND s.root=? AND c.name='repo-0' AND c.path=? AND r.name=? AND r.base_branch='main' AND r.sync_mode='none'", [p.uid.clone(), p.root.clone(), p.path.clone(), p.repo.clone()])?
     let match_marker = scalar(MARK, "SELECT count(*) FROM binding,location WHERE pool_id=? AND checkout='repo-0' AND root=?", [p.uid.clone(), p.root.clone()])?
     if match_pool != "1" || match_marker != "1" { fail invalid_pool() }
@@ -103,10 +104,12 @@ fn open_pool(req: Request) -> Pool needs { Native, Registry, std.sys.Fs } fails 
         let session_key = digest(req.session)
         connect(SESSION, "$data/session-$session_key.db", true)?
         begin(SESSION)?
-        if Native.idle(p.marker) != 1 { fail busy() }
     }
     connect(MARK, p.marker, false)?
-    if req.verb != "room" { begin(MARK)? }
+    if req.verb != "room" {
+        begin(MARK)?
+        if Native.idle(p.marker) != 1 { fail busy() }
+    }
     validate(p)?
     p
 }

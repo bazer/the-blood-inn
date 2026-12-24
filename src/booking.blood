@@ -72,9 +72,10 @@ fn booking_command(req: Request) -> str
     needs { Native, Registry, Git, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault } {
     let p = open_pool(req)?
     // No Git process may hold up a registry writer.
-    let ready = if req.verb == "book" || req.verb == "retry" {
-        (branch(p.path) ?? "") == "main" && (clean(p.path) ?? false)
-    } else { true }
+    let issue = if req.verb == "book" || req.verb == "retry" {
+        inspect_room(p.path, false) ?? "git_error"
+    } else { "" }
+    let ready = issue == ""
     let current = if req.verb == "resume" || req.verb == "room" { branch(p.path) ?? "" } else { "" }
     if req.verb == "room" { exec_sql(REG, "BEGIN", [])? } else { begin(REG)? }
     validate(p)?
@@ -98,7 +99,13 @@ fn booking_command(req: Request) -> str
         .NeedsRetry => fail pending()
         .Refresh => Action.Heartbeat
         .Return | .RecoverRelease => Action.Release
-        .RecoverClaim => Action.Resume { ready }
+        .RecoverClaim => {
+            if !ready {
+                let err = blocked(Work { error: issue.clone() }, false)
+                fail Fault { code: "not_ready", ..err }
+            }
+            Action.Resume { ready }
+        }
     }
     let d = act(s.room, binding.lease, action, now)
     if action == Action.Heartbeat {

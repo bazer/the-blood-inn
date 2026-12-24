@@ -6,6 +6,7 @@ extern service Native {
     fn file(path: [u8]) -> i32 = "inn_file"
     fn idle(path: [u8]) -> i32 = "inn_idle"
     fn connect(slot: i32, path: [u8], create: i32) -> i32 = "inn_open"
+    fn attached() -> i32 = "inn_attached"
     fn close_all() = "inn_close_all"
     fn prepare(slot: i32, sql: [u8], count: u64) -> i32 = "inn_prepare"
     fn bind(index: u64, x: [u8]) -> i32 = "inn_bind"

@@ -14,6 +14,8 @@ int sqlite3_step(sqlite3_stmt *stmt) {
     if (registry && sql && !strncasecmp(sql, "COMMIT", 6)) {
         const char *path = sqlite3_db_filename(sqlite3_db_handle(stmt), "main");
         if (path && !strcmp(path, registry) && ++commits == atoi(getenv("STOP_NUMBER"))) {
+            if (getenv("FAIL_COMMIT"))
+                return SQLITE_IOERR;
             if (getenv("STOP_BEFORE"))
                 raise(SIGSTOP);
             int result = step(stmt);
