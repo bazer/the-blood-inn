@@ -28,7 +28,7 @@ build: .tools/blood/blood pkg/verify/package.blood
 
 verify: check
 	./scripts/verify.sh tests/histories
-	$(BLOOD) test inn -k domain_auto --seeds 0:101
+	python3 scripts/check_tests.py --seeds
 
 safety: build
 	python3 tests/safety.py
@@ -90,6 +90,7 @@ benchmark-check:
 	python3 -m unittest discover -s benchmarks -p 'test_*.py'
 	python3 tests/runtime_benchmark.py
 	python3 benchmarks/report.py --check
+	python3 benchmarks/cost_report.py --check
 
 package: build
 	python3 scripts/candidate.py

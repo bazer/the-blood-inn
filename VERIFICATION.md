@@ -9,6 +9,7 @@ For each result, link the test or proof and record its revision, inputs,
 assumptions and replay command. Use the following evidence labels.
 
 - **Proved** requires a checked general proof and explicit assumptions.
+- **Exhaustive finite** covers a declared finite set of input values.
 - **Model-checked** requires exhausting the declared finite state space.
   Record bounds, state and edge counts, and any fairness assumptions.
 - **Tested** covers example, generated, differential and process tests.
@@ -20,6 +21,16 @@ Runtime contracts check individual calls. A sampled run, a capped search or
 an unknown verdict cannot establish a general theorem. The generated
 tests with up to 100 unavailable rooms and the separate induction
 argument below provide different evidence.
+
+## Current evidence
+
+Use the [stage 12 map](docs/rule-evidence.md) for the claim, result,
+assumptions, bounds and replay of each rule. Seven rows have general
+arguments under the selector translation assumptions, two have exhaustive
+finite checks, eleven have finite model checks and 23 have test evidence.
+The [protocol report](docs/stage-12.md) tracks observed processes and
+abstract progress separately. The original Tested columns below record
+the presence of the direct tests used in the stage 7 inventory.
 
 ## Further evidence from stages 8–11
 
