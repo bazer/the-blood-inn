@@ -1,0 +1,41 @@
+{
+  "client": "inn",
+  "commit": "831357f7cad778ad6e586af0617261400cd78b6c",
+  "compiler": "35aed5ddaea34dafe308a1d8a4e8afef00707719d8a5faff3a0fcc293507e028",
+  "round": 2,
+  "edit": "Domain body",
+  "target": [
+    "make",
+    "build"
+  ],
+  "samples": {
+    "Cold": {
+      "ms": 80846.040965,
+      "rss_kib": 11551484,
+      "bytes": 4913496,
+      "sha256": "fad07e50aebac3a3b330e1d2337ec652f2232997725e873c284e1b629639196b"
+    },
+    "Repeat": {
+      "ms": 43.533872,
+      "rss_kib": 102296,
+      "bytes": 4913496,
+      "sha256": "fad07e50aebac3a3b330e1d2337ec652f2232997725e873c284e1b629639196b"
+    },
+    "Install": {
+      "ms": 49.067383,
+      "rss_kib": 102296,
+      "bytes": 4913496,
+      "sha256": "fad07e50aebac3a3b330e1d2337ec652f2232997725e873c284e1b629639196b"
+    },
+    "Warm edit": {
+      "ms": 74767.519097,
+      "rss_kib": 11834632,
+      "bytes": 4913496,
+      "sha256": "2110bfae54cbbc7ab82f9802c1d75770e86a863fbe392311eb3f9f1604a04dcf"
+    },
+    "Help launch": {
+      "ms": 1.990723,
+      "rss_kib": 102296
+    }
+  }
+}

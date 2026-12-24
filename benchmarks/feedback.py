@@ -75,9 +75,28 @@ def feedback(base, name):
     return dict(client=name, commit=PINS[name][1], samples=result)
 
 
+def blood_feedback(base):
+    from blood import BLOOD, metadata, prepare as prepare_blood, run
+
+    work = base / "work"
+    prepare_blood(work)
+    check = (BLOOD, "check", "inn")
+    run(work, *check)
+    target = work / "src/domain.blood"
+    clean = target.read_text()
+    change(target, 'lease.id.trim() == ""', 'lease.id.trim() == true')
+    error, text = run(work, *check, expected=1)
+    if "type_mismatch" not in text or "domain.blood" not in text:
+        raise ValueError(f"Unexpected diagnostic {text[:500]}")
+    target.write_text(clean)
+    repair, _ = run(work, *check)
+    return dict(client="blood", metadata=metadata(), samples={"Type error": error, "Repair": repair})
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("client", choices=PINS)
+    parser.add_argument("client", choices=[*PINS, "blood"])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
-        print(json.dumps(feedback(Path(directory), args.client), indent=2))
+        result = blood_feedback(Path(directory)) if args.client == "blood" else feedback(Path(directory), args.client)
+        print(json.dumps(result, indent=2))

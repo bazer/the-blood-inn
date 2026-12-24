@@ -11,6 +11,11 @@ python3 benchmarks/runtime.py collect > samples.json
 python3 benchmarks/runtime.py report samples.json > report.md
 ```
 
+The recorded run pinned the collector and all its children to logical CPUs
+0–3 and 12–15 with `taskset -c 0-3,12-15` on a 12-core Ryzen host. These
+are four physical cores and their SMT siblings. Keep the CPU set the same
+for every client if repeating on a different host.
+
 For a quick check, add `--sizes 1 --rounds 1 --warmups 0` to `collect`.
 The report prints the selected counts. Keep quick checks separate from
 the baseline. Run `python3 tests/runtime_benchmark.py` to check rotation,

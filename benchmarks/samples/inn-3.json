@@ -1,0 +1,41 @@
+{
+  "client": "inn",
+  "commit": "831357f7cad778ad6e586af0617261400cd78b6c",
+  "compiler": "35aed5ddaea34dafe308a1d8a4e8afef00707719d8a5faff3a0fcc293507e028",
+  "round": 3,
+  "edit": "Signature",
+  "target": [
+    "make",
+    "build"
+  ],
+  "samples": {
+    "Cold": {
+      "ms": 75076.025803,
+      "rss_kib": 11095076,
+      "bytes": 4913496,
+      "sha256": "fad07e50aebac3a3b330e1d2337ec652f2232997725e873c284e1b629639196b"
+    },
+    "Repeat": {
+      "ms": 41.920764,
+      "rss_kib": 102488,
+      "bytes": 4913496,
+      "sha256": "fad07e50aebac3a3b330e1d2337ec652f2232997725e873c284e1b629639196b"
+    },
+    "Install": {
+      "ms": 45.758336,
+      "rss_kib": 102488,
+      "bytes": 4913496,
+      "sha256": "fad07e50aebac3a3b330e1d2337ec652f2232997725e873c284e1b629639196b"
+    },
+    "Warm edit": {
+      "ms": 70872.962412,
+      "rss_kib": 10828948,
+      "bytes": 4913496,
+      "sha256": "8063a90fdd35d34fe379fe422bf5e970fc77f9f309c9e109288dd9c0b38ff15c"
+    },
+    "Help launch": {
+      "ms": 2.167374,
+      "rss_kib": 102488
+    }
+  }
+}

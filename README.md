@@ -11,7 +11,8 @@ This is the third implementation of the protocol used by
 [CLI comparison](docs/compatibility.md) covers multi-repository pools,
 synchronization, history, diagnostics and reviewed branch removal.
 [Stage 6](docs/storage.md) tests registry upgrades, offline restoration
-and switching clients during a booking.
+and switching clients during a booking. [Stage 7](docs/stage-7.md) compares
+all three clients and prepares the experimental **0.1.0-rc.1** archive.
 
 **Use trusted, disposable fixtures only.** Keep each real pool under a
 single manager. Back up older fixtures offline before inspection. Even
@@ -34,6 +35,22 @@ make
 ./bin/git-blood --version --details
 make test
 ```
+
+## Candidate and measurements
+
+Run `make test-candidate` to build a local archive with checksums and verify
+it beside both pinned clients in a temporary prefix. See [installation and
+rollback](docs/release.md) before trying the archive.
+
+[Comparison and conclusions](docs/stage-7.md) · [Measured tables](docs/measurements-stage-7.md) · [Verification review](docs/verification-stage-7.md)
+
+```sh
+make benchmark-check
+make benchmark-report
+```
+
+These two commands read the saved samples using Python and Make. Neither
+starts a compiler or touches a pool.
 
 ## Try a booking
 
@@ -95,6 +112,8 @@ gets human-readable summaries and tables by default.
 | `make cli` | Multi-room selection, concurrent setup, Python import, isolated transports, terminal views, approval and installation |
 | `make schema` | [Schemas 1–5](docs/storage.md), offline restore, migration interruptions, unknown versions and private file checks |
 | `make handoff` | [Live reservations](docs/handoff.md), [interrupted work and locks](docs/handoff-crash.md) across the three pinned clients |
+| `make benchmark-check` | [Saved samples](benchmarks/samples), report and chart consistency, rejected mismatches |
+| `make test-candidate` | [Archive checks](tests/candidate.py), installation, a booking in each client, removal and reinstallation |
 | `make measure` | [Development cycle](docs/storage.md#reproduction) in disposable copies with a deliberate type error and repair |
 
 The [domain](src/domain.blood) is pure. The [command layer](src/booking.blood)

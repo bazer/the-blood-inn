@@ -1,0 +1,273 @@
+{
+  "properties": [
+    "no_takeover",
+    "rejection_preserves_state",
+    "wrong_owner",
+    "wrong_token",
+    "heartbeat_only_refreshes_time",
+    "start_claim",
+    "unready_cannot_start",
+    "claim_succeeds",
+    "begin_release",
+    "release_succeeds",
+    "failure_retains_lease",
+    "resume_after_crash",
+    "resume_after_failure",
+    "wrong_task",
+    "lease_lifetime",
+    "auto_skips_unavailable",
+    "auto_exhausted",
+    "auto_stops_at_first_ready",
+    "phase_roundtrip",
+    "free_rejects_actions",
+    "invalid_lease_rejected",
+    "wrong_completion_rejected",
+    "blocked_needs_retry",
+    "duplicate_completion_rejected",
+    "no_second_search",
+    "saved_stops_booking",
+    "identical_booking",
+    "foreign_session",
+    "stale_reservation",
+    "binding_lifetime",
+    "completion",
+    "reuse_claimed",
+    "foreign_completion",
+    "wrong_pool",
+    "different_name",
+    "wrong_session_name",
+    "local_problem",
+    "tracking_problem",
+    "wrong_branch",
+    "wrong_revision",
+    "wrong_base",
+    "wrong_tip",
+    "incomplete"
+  ],
+  "files": {
+    "Makefile": {
+      "Tooling": 85
+    },
+    "workspace.blood": {
+      "Tooling": 1
+    },
+    "src/booking.blood": {
+      "Blood application": 176
+    },
+    "src/catalog.blood": {
+      "Blood application": 53
+    },
+    "src/domain.blood": {
+      "Blood application": 216
+    },
+    "src/domain_tests.blood": {
+      "Tests": 453
+    },
+    "src/git.blood": {
+      "Blood application": 128
+    },
+    "src/grow.blood": {
+      "Blood application": 158
+    },
+    "src/help.blood": {
+      "Blood application": 393
+    },
+    "src/history_tests.blood": {
+      "Models": 67,
+      "Tests": 26
+    },
+    "src/inspection.blood": {
+      "Blood application": 35
+    },
+    "src/legacy.blood": {
+      "Blood application": 160
+    },
+    "src/main.blood": {
+      "Blood application": 225
+    },
+    "src/maintenance.blood": {
+      "Blood application": 279
+    },
+    "src/maintenance_git.blood": {
+      "Blood application": 109
+    },
+    "src/maintenance_remove.blood": {
+      "Blood application": 85
+    },
+    "src/models_tests.blood": {
+      "Models": 151,
+      "Tests": 94
+    },
+    "src/package.blood": {
+      "Tooling": 10
+    },
+    "src/platform.c": {
+      "Native adapters": 210
+    },
+    "src/pool.blood": {
+      "Blood application": 32
+    },
+    "src/registry.blood": {
+      "Blood application": 88
+    },
+    "src/rooms.blood": {
+      "Blood application": 98
+    },
+    "src/schema.blood": {
+      "Blood application": 52
+    },
+    "src/services_tests.blood": {
+      "Tests": 42
+    },
+    "src/setup.blood": {
+      "Blood application": 197
+    },
+    "src/sql.blood": {
+      "Blood application": 91
+    },
+    "src/summary.blood": {
+      "Blood application": 102
+    },
+    "src/sync.blood": {
+      "Blood application": 82
+    },
+    "src/sync_source.blood": {
+      "Blood application": 75
+    },
+    "src/terminal.c": {
+      "Native adapters": 96
+    },
+    "src/upgrade.blood": {
+      "Blood application": 46
+    },
+    "src/views.blood": {
+      "Blood application": 146
+    },
+    "src/views_doctor.blood": {
+      "Blood application": 148
+    },
+    "src/views_rows.blood": {
+      "Blood application": 141
+    },
+    "src/views_table.blood": {
+      "Blood application": 162
+    },
+    "src/views_watch.blood": {
+      "Blood application": 157
+    },
+    "tests/candidate.py": {
+      "Tests": 101
+    },
+    "tests/compare.py": {
+      "Tests": 436
+    },
+    "tests/handoff.py": {
+      "Tests": 223
+    },
+    "tests/handoff_crash.py": {
+      "Tests": 194
+    },
+    "tests/maintenance.py": {
+      "Tests": 249
+    },
+    "tests/pause.c": {
+      "Tests": 28
+    },
+    "tests/pools.py": {
+      "Tests": 274
+    },
+    "tests/runtime_benchmark.py": {
+      "Tests": 53
+    },
+    "tests/safety.py": {
+      "Tests": 173
+    },
+    "tests/schema.py": {
+      "Tests": 368
+    },
+    "tests/storage_guard.py": {
+      "Tests": 189
+    },
+    "tests/sync.py": {
+      "Tests": 254
+    },
+    "tests/sync_transport.py": {
+      "Tests": 210
+    },
+    "tests/views.py": {
+      "Tests": 186
+    },
+    "scripts/candidate.py": {
+      "Tooling": 61
+    },
+    "scripts/history.py": {
+      "Tooling": 57
+    },
+    "scripts/install.sh": {
+      "Tooling": 25
+    },
+    "scripts/measure.py": {
+      "Tooling": 108
+    },
+    "scripts/references.sh": {
+      "Tooling": 26
+    },
+    "scripts/toolchain.sh": {
+      "Tooling": 23
+    },
+    "scripts/verify.sh": {
+      "Tooling": 12
+    },
+    "benchmarks/blood.py": {
+      "Tooling": 215
+    },
+    "benchmarks/chart.py": {
+      "Tooling": 49
+    },
+    "benchmarks/evidence.py": {
+      "Tooling": 91
+    },
+    "benchmarks/feedback.py": {
+      "Tooling": 102
+    },
+    "benchmarks/metadata.py": {
+      "Tooling": 102
+    },
+    "benchmarks/reference.py": {
+      "Tooling": 136
+    },
+    "benchmarks/report.py": {
+      "Tooling": 179
+    },
+    "benchmarks/run-builds.sh": {
+      "Tooling": 30
+    },
+    "benchmarks/runtime.py": {
+      "Tooling": 232
+    },
+    "benchmarks/setup.sh": {
+      "Tooling": 31
+    },
+    "benchmarks/test_blood.py": {
+      "Tests": 47
+    },
+    "benchmarks/test_evidence.py": {
+      "Tests": 44
+    },
+    "benchmarks/test_report.py": {
+      "Tests": 51
+    },
+    "completions/candidates.bash": {
+      "Completions": 54
+    },
+    "completions/git-blood.bash": {
+      "Completions": 12
+    },
+    "completions/git-blood.fish": {
+      "Completions": 10
+    },
+    "completions/git-blood.zsh": {
+      "Completions": 10
+    }
+  }
+}

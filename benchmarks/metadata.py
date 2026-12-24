@@ -1,6 +1,7 @@
 """Record the build host and inventory the pinned archives without local checkout paths."""
 
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,7 +59,22 @@ def version(*argv):
                                    BEND_NO_TELEMETRY="1")).splitlines()[0]
 
 
+BASELINE = "4ebfc2cd4dd7ca21816e23651a607f6dbf4b16cc"
+SOURCE = "56d8ae74b8c1295bbc7af16d4f02b5be94f0470b2d71fbe7ee8860070c4b8ee2"
+
+
+def check_candidate():
+    stamp = hashlib.sha256()
+    for path in sorted((ROOT / "src").glob("*")) + [ROOT / "workspace.blood"]:
+        if path.is_file() and path.name != "observed_tests.blood":
+            stamp.update(path.relative_to(ROOT).as_posix().encode() + b"\0" +
+                         hashlib.sha256(path.read_bytes()).digest())
+    if stamp.hexdigest() != SOURCE:
+        raise ValueError("This source differs from the recorded candidate. Use the pinned revision.")
+
+
 def collect():
+    check_candidate()
     sources = ROOT / ".tools/baselines"
     references = {}
     for name, (key, commit, sha) in PINS.items():
@@ -73,7 +89,11 @@ def collect():
     tools = {tool: version(tool, "--version") for tool in ("git", "rustc", "cargo", "node")}
     tools["bend"] = version(sources / "git/.tools/bin/bend", "version")
     tools["cinch"] = "seed 65ea4eeaa34be0b5844f7129146261ee3b74182a, dev compiler, release runtime"
-    return dict(references=references, kernel=platform.release(), cpu=cpu, machine=platform.machine(),
+    candidate = dict(compiler_sha256=digest(ROOT / ".tools/blood/blood"),
+                     binary_sha256=digest(ROOT / "bin/git-blood"),
+                     source_commit=BASELINE, source_sha256=SOURCE)
+    return dict(references=references, candidate=candidate,
+                kernel=platform.release(), cpu=cpu, machine=platform.machine(),
                 system=platform.freedesktop_os_release()["PRETTY_NAME"], libc=" ".join(platform.libc_ver()),
                 python=platform.python_version(), sqlite=sqlite3.sqlite_version, tools=tools)
 

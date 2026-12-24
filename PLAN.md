@@ -4,7 +4,7 @@ Build a third implementation of [The Git Inn 0.8.0][inn] in [Blood][blood].
 Install a single Linux x86-64 executable, `git-blood`, invoked as `git blood`.
 Keep `git inn` and `git cinch` usable independently.
 
-[Stage 4 results and decision](docs/stage-4.md) · [Stage 5 compatibility](docs/compatibility.md) · [Stage 6 storage support](docs/storage.md)
+[Stage 4 results and decision](docs/stage-4.md) · [Stage 5 compatibility](docs/compatibility.md) · [Stage 6 storage support](docs/storage.md) · [Stage 7 comparison](docs/stage-7.md)
 
 **First demo.** Alice and Bob race for the last room in separate processes.
 The winner's client dies after the booking commits and before it replies.
@@ -168,6 +168,11 @@ See the [support table and recovery procedure](docs/storage.md) and
 [lock differences](docs/handoff-crash.md#exclusion-and-differences).
 
 ## 7. Compare and prepare an experimental release
+
+- [x] Record [build and edit measurements](docs/measurements-stage-7.md#native-builds-and-installation) for the pinned clients.
+- [x] Measure [runtime, local fetch and contention](docs/runtime-method.md) on independent fixtures.
+- [x] Review [verification evidence and gaps](docs/verification-stage-7.md) and regenerate the [comparison](docs/stage-7.md) offline.
+- [x] Check [installation, side-by-side operation and rollback](docs/release.md) for the experimental 0.1.0-rc.1 candidate.
 
 Run on one Linux host with independent equivalent fixtures. Rotate client
 order. Pin all commits, compiler profiles, flags and tool versions. Keep

@@ -1,0 +1,26 @@
+{
+  "client": "blood",
+  "metadata": {
+    "tools": {
+      "blood": "blood 0.0.22 (#22a8a91f, store vintage #97d9c993)",
+      "clang": "Debian clang version 21.1.8 (16)",
+      "cc": "cc (Debian 16.2.0-9) 16.2.0",
+      "ld": "GNU ld (GNU Binutils for Debian) 2.47.50.20261212",
+      "make": "GNU Make 4.4.1",
+      "install": "install (GNU coreutils) 9.12",
+      "python3": "Python 3.14.11"
+    },
+    "source_sha256": "f4903c086985385be2379b462923bf0a517047bc102b897bc1f8e1c35265929b",
+    "profile": "--dev"
+  },
+  "samples": {
+    "Type error": {
+      "ms": 99.550302,
+      "rss_kib": 94752
+    },
+    "Repair": {
+      "ms": 53.533273,
+      "rss_kib": 47780
+    }
+  }
+}

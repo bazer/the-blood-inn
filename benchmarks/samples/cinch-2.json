@@ -1,0 +1,43 @@
+{
+  "client": "cinch",
+  "commit": "ad61712c839fdf3dc886b7bfdce4e9942d33560c",
+  "compiler": "e8d4d22257a208ed05d75b297d924cb69ceabfcfece64c302d0a9c6819cba701",
+  "round": 2,
+  "edit": "Domain body",
+  "target": [
+    "make",
+    "-o",
+    ".tools/cinch",
+    "all"
+  ],
+  "samples": {
+    "Cold": {
+      "ms": 165650.863127,
+      "rss_kib": 729348,
+      "bytes": 15206240,
+      "sha256": "3e14606e34df1b127bf47c5138ed245c75c46bfea340775cf284f802a2f9c427"
+    },
+    "Repeat": {
+      "ms": 15.082717,
+      "rss_kib": 212708,
+      "bytes": 15206240,
+      "sha256": "3e14606e34df1b127bf47c5138ed245c75c46bfea340775cf284f802a2f9c427"
+    },
+    "Install": {
+      "ms": 18.755808,
+      "rss_kib": 212708,
+      "bytes": 15206240,
+      "sha256": "3e14606e34df1b127bf47c5138ed245c75c46bfea340775cf284f802a2f9c427"
+    },
+    "Warm edit": {
+      "ms": 83277.105072,
+      "rss_kib": 709284,
+      "bytes": 15206240,
+      "sha256": "276e9a2d9ee8b2f71ecb1bb0aa31d55146653a08a383486288a81e805ce8e3a7"
+    },
+    "Help launch": {
+      "ms": 2.551888,
+      "rss_kib": 212708
+    }
+  }
+}
