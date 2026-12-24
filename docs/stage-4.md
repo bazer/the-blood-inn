@@ -25,8 +25,10 @@ runs on a fresh Linux runner in [CI](../.github/workflows/linux.yml).
 - **Nine [process tests](../tests/safety.py)** cover SQL rollback, WAL contention,
   Git in progress, detached HEAD, same-session races, late child locks,
   unfamiliar roots, stale credentials and replacement during a Git operation.
-  A database trigger rejects event writes. A test-only interposer injects a
-  failed commit. The tests read the durable state independently after exit.
+  Stage 4 used a trigger to reject event writes and a test-only interposer
+  to fail a commit. Since [Stage 6](storage.md) rejects unexpected triggers,
+  the interposer now injects both failures. The tests read the durable
+  state independently after exit.
 
 During review, a clean index during a merge could pass preflight, a failed
 claim retry could report an empty pool and a child could acquire its lock

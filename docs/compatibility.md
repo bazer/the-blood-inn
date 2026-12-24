@@ -7,11 +7,11 @@ binary digests. Each client gets a separate private home, source and
 pool. The fixtures invoke the public commands through Git and use
 direct child processes for specific crash boundaries.
 
-**Keep using disposable pools.** CLI agreement does not qualify a
-database for handoff. Until the separate storage review, Blood requires
-`BLOOD_INN_TEST_ROOT` and a Blood-created gate. It rejects unfamiliar
-registries and old SQLite schemas. Use the original manager for live
-rooms, including the development pool.
+**Keep using disposable pools.** Blood requires `BLOOD_INN_TEST_ROOT`
+and checks a Blood-created gate by default. See the [Stage 6 storage
+review](storage.md) for automatic upgrades and separately gated handoff
+tests. Use the original manager for live rooms, including the development
+pool.
 
 ## Coverage by command
 
