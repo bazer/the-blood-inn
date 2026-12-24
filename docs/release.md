@@ -1,6 +1,6 @@
-# The Blood Inn 0.1.0-rc.1
+# The Blood Inn 0.1.0
 
-This experimental candidate is for trusted disposable pools on local
+This experimental release is for trusted disposable pools on local
 Linux x86-64 filesystems. It requires a Haswell, Zen or newer processor,
 Git, system SQLite with JSON and WAL support, util-linux flock,
 GNU coreutils, Bash, tzdata and a compatible glibc. The build uses Blood
@@ -19,7 +19,7 @@ experimenting with an older fixture.
 ## Build and check
 
 From a clean source checkout, use the build prerequisites in README.md.
-The test command includes creation and verification of the candidate.
+The test command includes creation and verification of the release archive.
 
 ```sh
 make setup references
@@ -27,21 +27,22 @@ TEST_FETCH_DEADLINE=1 make test
 (cd dist && sha256sum --strict -c SHA256SUMS)
 ```
 
-`make candidate` builds and stages a local archive. `make test-candidate`
+`make package` builds and stages a local archive. `make test-release`
 also checks installation, removal, reinstallation, checksum failure and a
 booking in each of three independent pools. The staged files stay in
 `dist/`. These targets create no tag and publish nothing.
 
 ## Try the archive
 
-Use the following from the directory containing the archive and
-`SHA256SUMS`. Verify that both files came from a trusted source. A matching
-digest checks file integrity. The candidate is unsigned.
+Download the Linux x86-64 archive and `SHA256SUMS` from the
+[0.1.0 release](https://github.com/bazer/the-blood-inn/releases/tag/v0.1.0)
+to the same directory. Run these commands there. The digest checks file
+integrity. The release is unsigned.
 
 ```sh
 set -eu
 sha256sum --strict -c SHA256SUMS
-name=git-blood-v0.1.0-rc.1-linux-x86_64
+name=git-blood-v0.1.0-linux-x86_64
 work=$(mktemp -d)
 tar -xzf "$name.tar.gz" -C "$work"
 prefix="$work/prefix"
@@ -65,7 +66,7 @@ cmp "$work/$name/bin/git-blood" "$prefix/bin/git-blood"
 "$work/$name/scripts/install.sh" uninstall "$prefix"
 ```
 
-To return to an earlier executable, remove the candidate prefix from
+To return to an earlier executable, remove the release prefix from
 PATH or reinstall the saved earlier build. Stop all workers and surviving
 Git children before restoring data. Keep changed files aside, restore the
 entire matching snapshot to the original absolute paths, including

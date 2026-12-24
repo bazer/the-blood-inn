@@ -1,6 +1,6 @@
 namespace inn
 
-const HELP_SUMMARY: str = r#"The Blood Inn 0.1.0-rc.1 for private pools under BLOOD_INN_TEST_ROOT.
+const HELP_SUMMARY: str = r#"The Blood Inn 0.1.0 for private pools under BLOOD_INN_TEST_ROOT.
 Usage  git blood [--pool PATH] COMMAND [OPTIONS]
 
 Back up older fixtures offline first. Even status can upgrade the registry.
@@ -361,9 +361,9 @@ fn unknown_topic(topic: str) -> Fault {
 
 fn help_cli(args: Vec<str>) -> str fails { Fault } {
     if args.contains("--version") {
-        if args.len() == 1 { return "git-blood 0.1.0-rc.1" }
+        if args.len() == 1 { return "git-blood 0.1.0" }
         if args.len() == 2 && args[0] == "--version" && args[1] == "--details" {
-            return "git-blood 0.1.0-rc.1 (Blood 0.0.22, Linux x86-64, schema 5)"
+            return "git-blood 0.1.0 (Blood 0.0.22, Linux x86-64, schema 5)"
         }
         fail cli_usage("Use git blood --version [--details] on its own.")
     }

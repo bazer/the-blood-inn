@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage a deterministic Linux candidate archive from an already built executable."""
+"""Stage a deterministic Linux release archive from an already built executable."""
 import gzip
 import hashlib
 import io
@@ -12,7 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-VERSION = "0.1.0-rc.1"
+VERSION = "0.1.0"
 NAME = f"git-blood-v{VERSION}-linux-x86_64"
 ARCHIVE = f"{NAME}.tar.gz"
 COMPLETIONS = ("candidates.bash", "git-blood.bash", "git-blood.zsh", "git-blood.fish")
@@ -21,7 +21,7 @@ LEGAL = ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")
 
 def files():
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        raise ValueError("The candidate targets Linux x86-64")
+        raise ValueError("The release targets Linux x86-64")
     manifest = (ROOT / "src/package.blood").read_text()
     binary = ROOT / "bin/git-blood"
     version = subprocess.check_output([binary, "--version", "--details"], text=True).strip()

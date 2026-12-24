@@ -69,6 +69,10 @@ class Candidate(unittest.TestCase):
         self.call(self.install, "install", self.prefix)
         staged = snapshot(self.prefix)
         self.assertEqual(self.call("git", "blood", "--version"), f"git-blood {VERSION}")
+        # Git handles "git blood --help" itself via its manual viewer.
+        help_text = self.call("git", "blood", "help")
+        self.assertTrue(help_text.startswith(f"The Blood Inn {VERSION} "))
+        self.assertEqual(self.call(self.path / "git-blood", "--help"), help_text)
         self.assertEqual(staged[Path("bin/git-blood")][0], 0o755)
         self.assertEqual(len(staged) - len(before), 5)
         self.call("git", "init", "-q", "-b", "main", "seed")

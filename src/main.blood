@@ -1,6 +1,6 @@
 namespace inn
 
-const USAGE: str = "The Blood Inn 0.1.0-rc.1\nRun git blood help commands for commands and options."
+const USAGE: str = "The Blood Inn 0.1.0\nRun git blood help commands for commands and options."
 
 struct Request {
     root: str = "", session: str = "", repo: str = "", verb: str = "",

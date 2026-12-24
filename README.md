@@ -12,11 +12,18 @@ This is the third implementation of the protocol used by
 synchronization, history, diagnostics and reviewed branch removal.
 [Stage 6](docs/storage.md) tests registry upgrades, offline restoration
 and switching clients during a booking. [Stage 7](docs/stage-7.md) compares
-all three clients and prepares the experimental **0.1.0-rc.1** archive.
+all three clients using the 0.1.0 release candidate.
 
 **Use trusted, disposable fixtures only.** Keep each real pool under a
 single manager. Back up older fixtures offline before inspection. Even
 `git blood status` can upgrade a recognized registry to schema 5.
+
+## Install 0.1.0
+
+Download the [Linux x86-64 archive and SHA-256 checksum](https://github.com/bazer/the-blood-inn/releases/tag/v0.1.0).
+Follow the [installation and rollback guide](docs/release.md) to verify
+the archive and try it in a temporary prefix. The archive includes the
+executable, installer, shell completions and notices.
 
 ## Build
 
@@ -36,9 +43,9 @@ make
 make test
 ```
 
-## Candidate and measurements
+## Release checks and measurements
 
-Run `make test-candidate` to build a local archive with checksums and verify
+Run `make test-release` to build a local archive with checksums and verify
 it beside both pinned clients in a temporary prefix. See [installation and
 rollback](docs/release.md) before trying the archive.
 
@@ -113,7 +120,7 @@ gets human-readable summaries and tables by default.
 | `make schema` | [Schemas 1–5](docs/storage.md), offline restore, migration interruptions, unknown versions and private file checks |
 | `make handoff` | [Live reservations](docs/handoff.md), [interrupted work and locks](docs/handoff-crash.md) across the three pinned clients |
 | `make benchmark-check` | [Saved samples](benchmarks/samples), report and chart consistency, rejected mismatches |
-| `make test-candidate` | [Archive checks](tests/candidate.py), installation, a booking in each client, removal and reinstallation |
+| `make test-release` | [Archive checks](tests/candidate.py), installation, a booking in each client, removal and reinstallation |
 | `make measure` | [Development cycle](docs/storage.md#reproduction) in disposable copies with a deliberate type error and repair |
 
 The [domain](src/domain.blood) is pure. The [command layer](src/booking.blood)

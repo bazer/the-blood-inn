@@ -11,7 +11,7 @@ import tempfile
 import time
 
 
-TITLE = "The Blood Inn 0.1.0-rc.1"
+TITLE = "The Blood Inn 0.1.0"
 EDIT = TITLE + " (timing sample)"
 ARGS = "let args = std.os.args()"
 
