@@ -190,6 +190,31 @@ side-by-side use and removal in a temporary prefix. Document supported
 platforms, known gaps and rollback. Prepare the 0.1.0 candidate only after
 the full suite passes and compatibility claims match the recorded evidence.
 
+## 8. Separate finite checks, static guarantees and runtime traps
+
+- [x] [8A. Reproduce the 0.1.0 verification run](docs/phase-codec.md)
+  with and without cached verdicts. Check every phase, including free,
+  against a separate wire format table. Detect collisions, a consistent
+  swap and an unlisted variant.
+- [x] [8B. Compile isolated prototypes](docs/probes.md) for a room with
+  two possible shapes, linear operations, numeric refinements and
+  contracts. Distinguish rejected programs from runtime failures and
+  exercise the error exit that skips the postcondition.
+
+## 9. Compare the specification with the domain implementation
+
+- [x] [9A. Check the saved booking path](docs/saved-booking.md). Exercise
+  the 24 helper inputs and guard the reviewed caller definition. Detect
+  a shortcut that passes the helper tests.
+- [x] [9B. Check the real domain functions](docs/refinement.md) against
+  independent expected transitions and replies. Exercise a failed claim,
+  recovery, return, rebooking and an obsolete completion. Break state
+  and output separately, then check all seven two-room assignments.
+
+Run `make formal` to repeat these checks. The experiments leave general
+proofs over unbounded inputs and the connection between pure room
+selection and the SQL scan open.
+
 [inn]: https://github.com/bazer/the-git-inn/tree/831357f7cad778ad6e586af0617261400cd78b6c
 [cinch]: https://github.com/bazer/the-cinch-inn/tree/v0.1.0
 [blood]: https://github.com/anomalyco/blood

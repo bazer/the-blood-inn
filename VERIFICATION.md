@@ -21,6 +21,19 @@ an unknown verdict cannot establish a general theorem. For example, testing
 lists up to 100 rooms leaves the unbounded induction claim open. Preserve
 that distinction when summarizing coverage.
 
+## Further evidence from stages 8 and 9
+
+The table below keeps the original 43 named tests as a baseline. The
+following results have different scopes. Run `make formal` to check them.
+
+| Subject | Evidence | Limit |
+| --- | --- | --- |
+| [Phase format](docs/phase-codec.md) | All six phase inputs and 15 decoder pairs | Fixed vocabulary |
+| [Compiler probes](docs/probes.md) | Type errors, guarded conversions and runtime traps | Small separate programs |
+| [Repeat booking](docs/saved-booking.md) | All 24 helper inputs and a compiler-reported definition check | The caller argument depends on the reviewed control flow |
+| [One-room decisions](docs/refinement.md) | Model-checked against the domain using exact exploration and snapshot refinement | Two allocations and a finite set of identities, times and actions |
+| [Two ready rooms](docs/refinement.md#two-rooms-and-limits) | Tested all seven consistent assignments of Alice and Bob | Fixed inventory and a single booking or return per example |
+
 ## Reservation rules (24)
 
 Use the [Bend reservation laws][laws] as the specification. Compare the
