@@ -24,12 +24,17 @@ fn blocked(p: Pool, work: Work, releasing: bool) -> Fault {
     }
 }
 
+fn validate_booking(p: Pool) needs { Native, Registry } fails { Fault } {
+    if identify(p.root, p.uid)?.version != "5" { fail invalid_pool() }
+    validate(p)?
+}
+
 // Git runs with the room marker held but outside the registry transaction.
 // Re-read both records under a new writer before accepting any result.
 fn finish(p: Pool, expected: Binding, releasing: bool) -> str needs { Native, Registry, Git, std.sys.Clock } fails { Fault } {
     let work = sync_work(p, releasing, expected) ?? Work { error: "git_error" }
     begin(REG)?
-    validate(p)?
+    validate_booking(p)?
     let live = snapshot(p, expected.session)?
     let .Some(saved) = live.saved else { fail stale() }
     let now = now_ms()
@@ -94,7 +99,8 @@ fn claim_available(req: Request) -> str needs { Native, Registry, Git, std.sys.C
             continue
         }
         begin(REG)?
-        validate(p)?
+        validate_booking(p)?
+        if !has_table("sessions")? { exec_sql(REG, SESSIONS_SQL, [])? }
         let s = snapshot(p, req.session)?
         if s.room.phase == Phase.Free { return book(req, p, s, true)? }
         exec_sql(REG, "ROLLBACK", [])?
@@ -110,9 +116,13 @@ fn booking_command(req: Request) -> str
         connect(SESSION, "${req.root}/.repo-pool-bend/session-$key.db", true)?
         begin(SESSION)?
     }
-    let slot = Registry.query(REG, "SELECT checkout FROM sessions WHERE session=?", [req.session.clone()])?
+    let slot = if has_table("sessions")? {
+        Registry.query(REG, "SELECT checkout FROM sessions WHERE session=?", [req.session.clone()])?
+    } else { Vec.new() }
     if slot.is_empty() {
-        if scalar(REG, "SELECT count(*) FROM leases WHERE owner=?", [req.session.clone()])? != "0" { fail stale() }
+        if req.verb == "book" && scalar(REG, "SELECT count(*) FROM leases WHERE owner=?", [req.session.clone()])? != "0" {
+            fail fault("session_changed", "A reservation exists without a matching session. Inspect the pool before continuing.")
+        }
         if req.verb == "book" { return claim_available(req)? }
         fail fault("no_session", "No booking for this session. Check the pool and --session or run git blood book.")
     }
@@ -125,7 +135,7 @@ fn booking_command(req: Request) -> str
         fail Fault { code: "remote_changed", message: "Restore the registered fetch source before using the room.", status: 4 }
     }
     if req.verb == "room" { exec_sql(REG, "BEGIN", [])? } else { begin(REG)? }
-    validate(p)?
+    if req.verb == "room" { validate(p)? } else { validate_booking(p)? }
     let s = snapshot(p, req.session)?
     if req.verb == "book" { return book(req, p, s, ready)? }
     let .Some(binding) = s.saved else { fail fault("no_session", "No booking for this session. Check the pool and --session or run git blood book.") }

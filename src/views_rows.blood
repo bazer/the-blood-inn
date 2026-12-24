@@ -95,7 +95,7 @@ fn local_view(p: Pool, details: bool) -> GitView needs { Native, Registry, Git }
     g
 }
 
-const LEASE_VIEW: str = "SELECT l.state,l.owner,l.task,l.updated_at,l.error,json_object('checkout',l.checkout,'path',c.path,'reservation_id',l.reservation_id,'owner',l.owner,'task',l.task,'state',l.state,'operation',l.operation,'error',nullif(l.error,''),'pulled_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.pulled_at/1000.0,'unixepoch'),'claimed_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.claimed_at/1000.0,'unixepoch'),'updated_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.updated_at/1000.0,'unixepoch')),EXISTS(SELECT 1 FROM sessions s,settings t WHERE s.checkout=l.checkout AND s.owner=l.owner AND s.session=l.owner AND s.reservation_id=l.reservation_id AND s.token=l.token AND s.root=t.root AND s.pool_id=t.id AND s.repository=c.repository) FROM leases l JOIN checkouts c ON c.name=l.checkout WHERE l.checkout=?"
+const LEASE_VIEW: str = "SELECT l.state,l.owner,l.task,l.updated_at,l.error,json_object('checkout',l.checkout,'path',c.path,'reservation_id',l.reservation_id,'owner',l.owner,'task',l.task,'state',l.state,'operation',l.operation,'error',nullif(l.error,''),'pulled_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.pulled_at/1000.0,'unixepoch'),'claimed_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.claimed_at/1000.0,'unixepoch'),'updated_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.updated_at/1000.0,'unixepoch')),@SESSION@ FROM leases l JOIN checkouts c ON c.name=l.checkout WHERE l.checkout=?"
 const GIT_VIEW: str = "SELECT json_object('branch',?,'base_branch',?,'sync_mode',?,'remote',?,'head',nullif(?,''),'base_head',nullif(?,''),'base_upstream',nullif(?,''),'upstream_head',nullif(?,''),'ahead',CAST(nullif(?,'') AS INTEGER),'behind',CAST(nullif(?,'') AS INTEGER),'changes',nullif(?,''))"
 
 fn room_row(p: Pool, v: View, now: u64) -> ViewRow needs { Native, Registry, Git } fails { Fault } {
@@ -111,7 +111,8 @@ fn room_row(p: Pool, v: View, now: u64) -> ViewRow needs { Native, Registry, Git
         if g.ahead != "" { r.tracking = " +${g.ahead}/-${g.behind}" }
     }
     let lease = "null"
-    let l = Registry.query(REG,LEASE_VIEW,[p.name.clone()])?
+    let verified_session = if has_table("sessions")? { "EXISTS(SELECT 1 FROM sessions s,settings t WHERE s.checkout=l.checkout AND s.owner=l.owner AND s.session=l.owner AND s.reservation_id=l.reservation_id AND s.token=l.token AND s.root=t.root AND s.pool_id=t.id AND s.repository=c.repository)" } else { "0" }
+    let l = Registry.query(REG,LEASE_VIEW.replace("@SESSION@", verified_session),[p.name.clone()])?
     if !l.is_empty() {
         r.state = l[0].clone()
         r.owner = l[1].clone()

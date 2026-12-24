@@ -52,8 +52,17 @@ fn choose_repo(repo: str) -> str needs { Registry } fails { Fault } {
     names[1].clone()
 }
 
+fn tracking_columns() -> str needs { Registry } fails { Fault } {
+    match scalar(REG, "PRAGMA user_version", [])? {
+        "1" => "'origin','','none'"
+        "2" | "3" | "4" | "5" => "remote,remote_identity,sync_mode"
+        _ => fail invalid_pool()
+    }
+}
+
 fn load_room(root: str, name: str) -> Pool needs { Registry } fails { Fault } {
-    let row = Registry.query(REG, "SELECT id,repository,base_branch,remote,remote_identity,sync_mode,path FROM settings,checkouts c JOIN repositories r ON r.name=c.repository WHERE c.name=? AND root=?", [name.clone(), root.clone()])?
+    let columns = tracking_columns()?
+    let row = Registry.query(REG, "SELECT id,repository,base_branch,$columns,path FROM settings,checkouts c JOIN repositories r ON r.name=c.repository WHERE c.name=? AND root=?", [name.clone(), root.clone()])?
     if row.len() != 7 || !contained(root, row[6]) || !safe_name(name) || !safe_name(row[1]) || !safe_name(row[3]) ||
         row[2] == "" || row[2].starts_with("-") || (row[5] != "none" && row[4] == "") { fail invalid_pool() }
     room_at(Pool { root: root.clone(), data: "$root/.repo-pool-bend", uid: row[0].clone(), repo: row[1].clone(),
@@ -86,16 +95,4 @@ fn open_marker(p: Pool, writer: bool) needs { Native, Registry } fails { Fault }
 fn lock_room(p: Pool) needs { Native, Registry } fails { Fault } {
     open_marker(p, true)?
     validate(p)?
-}
-
-fn open_registry(root: str) -> str needs { Native, Registry, std.sys.Fs } fails { Fault } {
-    let data = "$root/.repo-pool-bend"
-    let gate = "$data/blood-id"
-    if Native.dir(root, 1) != 1 || Native.dir(data, 1) != 1 || Native.file(gate) != 1 { fail invalid_pool() }
-    let uid = try { std.sys.Fs.read_text(gate)? } catch { _ => fail invalid_pool() }
-    if uid.len() != 32 || !std.enc.is_lower_hex(uid) { fail invalid_pool() }
-    connect(REG, "$data/pool.db", false)?
-    if scalar(REG, "PRAGMA user_version", [])? != "5" ||
-        scalar(REG, "SELECT count(*) FROM settings WHERE root=? AND id=?", [root.clone(), uid.clone()])? != "1" { fail invalid_pool() }
-    uid
 }

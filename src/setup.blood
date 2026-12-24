@@ -10,7 +10,7 @@ fn initialize(req: Request) -> str needs { Native, Registry, std.sys.Fs, std.sys
     let root = req.root
     let data = "$root/.repo-pool-bend"
     if exists(data) {
-        let known = open_registry(root)?
+        let known = if req.verb == "register" { open_storage(root, false)?.uid } else { open_registry(root)? }
         if req.verb == "create" {
             let settings = Registry.query(REG, "SELECT name,time_zone FROM settings", [])?
             if (req.name != "" && req.name != settings[0]) || (req.zone != "" && req.zone != settings[1]) {
@@ -43,7 +43,8 @@ fn config(req: Request, uid: str) -> Pool needs { Registry } fails { Fault } {
     if repo == "" && req.verb == "create" { repo = source_name(req.source) }
     if repo == "" || req.verb == "set-sync" || req.verb == "expand" { repo = choose_repo(repo)? }
     if !safe_name(repo) { fail usage() }
-    let row = Registry.query(REG, "SELECT base_branch,remote,remote_identity,sync_mode FROM repositories WHERE name=?", [repo.clone()])?
+    let columns = tracking_columns()?
+    let row = Registry.query(REG, "SELECT base_branch,$columns FROM repositories WHERE name=?", [repo.clone()])?
     let p = Pool { root: req.root.clone(), uid: uid.clone(), data: "${req.root}/.repo-pool-bend", repo,
         base: if req.base == "" { "main" } else { req.base.clone() },
         remote: if req.remote == "" { "origin" } else { req.remote.clone() }, identity: "",
@@ -128,7 +129,9 @@ fn finish_room(p: Pool, nonce: str) needs { Native, Registry, std.sys.Fs } fails
 // Keep a durable receipt across publication. A retry trusts only its own
 // marker nonce and checks the recorded source, destination and clone HEAD.
 fn publish_room(p: Pool, stage: str) needs { Native, Registry, Git, std.sys.Fs, std.sys.Random } fails { Fault } {
-    let pending = Registry.query(REG, "SELECT repository,files,nonce,head FROM pending_rooms WHERE name=?", [p.name.clone()])?
+    let pending = if has_table("pending_rooms")? {
+        Registry.query(REG, "SELECT repository,files,nonce,head FROM pending_rooms WHERE name=?", [p.name.clone()])?
+    } else { Vec.new() }
     let nonce = ""
     let from = stage.clone()
     let tip = ""
@@ -137,6 +140,8 @@ fn publish_room(p: Pool, stage: str) needs { Native, Registry, Git, std.sys.Fs, 
         nonce = "${id()?}-${clone_key(dir)?}"
         tip = if stage == "" { p.path.clone() } else { git_head(stage)? }
         begin(REG)?
+        upgrade_locked(p.root, p.uid)?
+        if !has_table("pending_rooms")? { exec_sql(REG, PENDING_SQL, [])? }
         save_config(p)?
         exec_sql(REG, "INSERT INTO pending_rooms VALUES(?,?,?,?,?)", [p.name.clone(), p.repo.clone(), stage.clone(), nonce.clone(), tip.clone()])?
         commit(REG)?
@@ -182,7 +187,8 @@ fn register(req: Request, cfg: Pool) -> str needs { Native, Registry, Git, std.s
         lock_room(p)?
     } else {
         if p.sync != "none" && p.identity == "" { p.identity = remote_identity(path, p.remote)? }
-        if exists(p.marker) && scalar(REG, "SELECT count(*) FROM pending_rooms WHERE name=? AND head=?", [name.clone(), path.clone()])? == "0" {
+        if exists(p.marker) && (!has_table("pending_rooms")? ||
+            scalar(REG, "SELECT count(*) FROM pending_rooms WHERE name=? AND head=?", [name.clone(), path.clone()])? == "0") {
             fail bad_option("binding_invalid", "This checkout already has a marker.")
         }
         publish_room(p, "")?

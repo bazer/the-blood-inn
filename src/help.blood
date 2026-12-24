@@ -3,6 +3,8 @@ namespace inn
 const HELP_SUMMARY: str = r#"The Blood Inn 0.1.0-dev for private pools under BLOOD_INN_TEST_ROOT.
 Usage  git blood [--pool PATH] COMMAND [OPTIONS]
 
+Back up older fixtures offline first. Even status can upgrade the registry.
+
 Your booking
   book "Task"     Book a clean room
   room            Show your current room
@@ -384,5 +386,8 @@ fn help_cli(args: Vec<str>) -> str fails { Fault } {
     if topic == "commands" { return HELP_INDEX }
     let page = topic_page(topic)
     if page == "" { fail unknown_topic(topic) }
-    page
+    match topic {
+        "status" | "history" | "pool" | "instructions" | "doctor" => "$page\nAn older registry can upgrade during inspection. Back it up offline first."
+        _ => page
+    }
 }

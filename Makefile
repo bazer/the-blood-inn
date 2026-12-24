@@ -3,7 +3,7 @@ export BLOOD
 PREFIX ?= $(HOME)/.local
 .DEFAULT_GOAL := build
 .NOTPARALLEL:
-.PHONY: setup references build check verify safety compare cli install uninstall test measure
+.PHONY: setup references build check verify safety compare cli schema handoff storage install uninstall test measure
 
 setup:
 	./scripts/toolchain.sh
@@ -49,7 +49,17 @@ install: build
 uninstall:
 	./scripts/install.sh uninstall "$(DESTDIR)$(PREFIX)"
 
-test: verify safety compare cli
+schema: build references
+	python3 tests/schema.py
+	python3 tests/storage_guard.py
+
+handoff: build references
+	python3 tests/handoff.py
+	python3 tests/handoff_crash.py
+
+storage: schema handoff
+
+test: verify safety compare cli storage
 
 measure: .tools/blood/blood pkg/verify/package.blood
 	python3 scripts/measure.py

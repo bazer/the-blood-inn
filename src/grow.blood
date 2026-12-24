@@ -44,12 +44,16 @@ fn grow(req: Request, cfg: Pool) -> str needs { Native, Registry, Git, std.sys.F
     let source = if req.count > total || req.source != "" { clone_source(req, p)? } else { "" }
     if p.identity == "" { p.identity = digest(source) }
     while total < req.count {
-        let pending = Registry.query(REG, "SELECT name,files FROM pending_rooms WHERE repository=? AND files<>'' LIMIT 1", [p.repo.clone()])?
+        let receipts = has_table("pending_rooms")?
+        let pending = if receipts {
+            Registry.query(REG, "SELECT name,files FROM pending_rooms WHERE repository=? AND files<>'' LIMIT 1", [p.repo.clone()])?
+        } else { Vec.new() }
         let name = "repo-$index"
         let stage = ""
         if pending.is_empty() {
             index += 1
-            if scalar(REG, "SELECT count(*) FROM (SELECT name FROM checkouts UNION SELECT name FROM pending_rooms) WHERE name=?", [name.clone()])? != "0" { continue }
+            if scalar(REG, "SELECT count(*) FROM checkouts WHERE name=?", [name.clone()])? != "0" { continue }
+            if receipts && scalar(REG, "SELECT count(*) FROM pending_rooms WHERE name=?", [name.clone()])? != "0" { continue }
             if exists("${p.root}/$name") { fail fault("path_exists", "Checkout destination already exists.") }
             stage = "${p.root}/.blood-clone-${id()?}"
             let args: Vec<str> = ["clone", "--no-local", "--origin", p.remote.clone(), "--branch", p.base.clone(), "--", source.clone(), stage.clone()]
@@ -95,7 +99,7 @@ struct Policy { repository: str, old_sync: str, new_sync: str, dry_run: bool, ch
 
 fn require_idle(repo: str) needs { Registry } fails { Fault } {
     if scalar(REG, "SELECT count(*) FROM leases JOIN checkouts ON name=checkout WHERE repository=?", [repo.clone()])? != "0" ||
-        scalar(REG, "SELECT count(*) FROM pending_rooms WHERE repository=?", [repo.clone()])? != "0" {
+        (has_table("pending_rooms")? && scalar(REG, "SELECT count(*) FROM pending_rooms WHERE repository=?", [repo.clone()])? != "0") {
         fail fault("repo_busy", "Return all reservations and finish pending setup for this repository first.")
     }
 }
@@ -114,6 +118,7 @@ fn set_sync(req: Request, p: Pool) -> str needs { Native, Registry, Git, std.sys
     let changed = !req.dry && p.sync != req.sync
     if changed {
         begin(REG)?
+        upgrade_locked(p.root, p.uid)?
         require_idle(p.repo)?
         save_config(p)?
         exec_sql(REG, "UPDATE repositories SET sync_mode=? WHERE name=?", [db_mode(req.sync), p.repo.clone()])?
@@ -129,10 +134,21 @@ fn pool_cli(req: Request) -> str needs { Native, Registry, Git, std.sys.Fs, std.
     if (req.name != "" && !safe_name(req.name)) || (req.remote != "" && !safe_name(req.remote)) { fail usage() }
     if req.base != "" && (req.base.starts_with("-") || (try Git.run(["check-ref-format", "refs/heads/${req.base}"], "")) is .Err) { fail usage() }
     if req.verb == "import" { return legacy_import(req)? }
-    let uid = if req.verb == "create" || req.verb == "register" { initialize(req)? } else { open_registry(req.root)? }
-    if req.verb == "pool" { return inventory()? }
-    connect(ADMIN, "${req.root}/.repo-pool-bend/setup.db", true)?
-    begin(ADMIN)?
+    let uid = if req.verb == "create" || req.verb == "register" {
+        initialize(req)?
+    } else {
+        let catalog = open_storage(req.root, false)?
+        if req.verb == "expand" {
+            let _ = choose_repo(req.repo)?
+            ensure_current(req.root, catalog)?
+        }
+        catalog.uid.clone()
+    }
+    let lock = "${req.root}/.repo-pool-bend/rooms.db"
+    if !req.dry || exists(lock) {
+        connect(ADMIN, lock, !req.dry)?
+        begin(ADMIN)?
+    }
     let p = config(req, uid)?
     match req.verb {
         "register" => register(req, p)?

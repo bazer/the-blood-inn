@@ -1,0 +1,53 @@
+namespace inn
+
+struct Catalog { version: str, uid: str }
+
+fn identify(root: str, hint: str) -> Catalog needs { Registry } fails { Fault } {
+    let version = scalar(REG, "PRAGMA user_version", [])?
+    if hint == "" && version != "5" { fail invalid_pool() }
+    let definitions = layout(version)?
+    let actual = scalar(REG, "SELECT group_concat(sql,char(10)) FROM (SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT IN ('sqlite_sequence','sqlite_stat1','sqlite_stat4') AND sql NOT IN (?,?) ORDER BY name)",
+        [PENDING_SQL, SESSIONS_SQL])?
+    if actual != std.text.join(definitions,"\n") { fail invalid_pool() }
+    let row = Registry.query(REG, "SELECT id FROM settings WHERE singleton=1 AND root=? AND typeof(id)='text'", [root.clone()])?
+    if row.len() != 1 || row[0].len() != 32 || !std.enc.is_lower_hex(row[0]) || (hint != "" && row[0] != hint) { fail invalid_pool() }
+    Catalog { version, uid: row[0].clone() }
+}
+
+fn read_gate(path: str) -> str needs { Native, std.sys.Fs } fails { Fault } {
+    if Native.file(path) != 1 { fail invalid_pool() }
+    let uid = try { std.sys.Fs.read_text(path)? } catch { _ => fail invalid_pool() }
+    if uid.len() != 32 || !std.enc.is_lower_hex(uid) { fail invalid_pool() }
+    uid
+}
+
+// A missing Blood gate never authorizes an upgrade. Only opt-in test
+// handoffs may inspect a foreign registry, and never write an ID for it.
+fn registry_hint(root: str, handoff: bool) -> str needs { Native, std.sys.Fs } fails { Fault } {
+    let data = "$root/.repo-pool-bend"
+    if Native.dir(root, 1) != 1 || Native.dir(data, 1) != 1 { fail invalid_pool() }
+    if Native.absent("$data/blood-id") != 1 { return read_gate("$data/blood-id")? }
+    if !handoff || Native.file("$data/rooms.db") != 1 { fail invalid_pool() }
+    ""
+}
+
+fn open_storage(root: str, handoff: bool) -> Catalog needs { Native, Registry, std.sys.Fs } fails { Fault } {
+    let data = "$root/.repo-pool-bend"
+    let hint = registry_hint(root, handoff)?
+    let file = "$data/pool.db"
+    if Native.file(file) != 1 { fail invalid_pool() }
+    let seen = inspect_catalog(file, root, hint)?
+    if hint == "" && Native.absent("$data/cinch-preview") != 1 && read_gate("$data/cinch-preview")? != seen.uid { fail invalid_pool() }
+    connect(REG, file, false)?
+    exec_sql(REG, "BEGIN", [])?
+    let live = identify(root, hint)?
+    if Native.attached() != 1 || live.uid != seen.uid { fail invalid_pool() }
+    exec_sql(REG, "ROLLBACK", [])?
+    live
+}
+
+fn open_registry(root: str) -> str needs { Native, Registry, std.sys.Fs } fails { Fault } {
+    let catalog = open_storage(root, false)?
+    ensure_current(root, catalog)?
+    catalog.uid.clone()
+}

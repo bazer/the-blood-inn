@@ -47,6 +47,13 @@ int32_t inn_file(const char *s, size_t n) {
     return name(p, s, n) && secure_file(p, 0);
 }
 
+// Only ENOENT counts as a missing gate. A dangling symlink is a refusal.
+int32_t inn_absent(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct stat st;
+    return name(p, s, n) && lstat(p, &st) < 0 && errno == ENOENT;
+}
+
 // Probe after taking the SQLite writer. Retain the descriptor until SQLite
 // has closed, since closing it now would release process-wide POSIX locks.
 int32_t inn_idle(const char *s, size_t n) {
@@ -68,6 +75,62 @@ int32_t inn_attached(void) {
             != SQLITE_OK || moved) return 0;
     }
     return 1;
+}
+
+// Optimistic registry inspection, following the private WAL reader in
+// Cinch 0.1.0. SQLite's READONLY flag alone permits sidecar writes. Open
+// both inputs as ordinary read-only files, with no shared memory or deletes.
+// Blood checks file stamps and verifies again under normal SQLite locking.
+static int peek_open(sqlite3_vfs *v, const char *path, sqlite3_file *out,
+                     int requested, int *actual) {
+    sqlite3_vfs *base = v->pAppData;
+    if (!(requested & (SQLITE_OPEN_MAIN_DB | SQLITE_OPEN_WAL))) return SQLITE_READONLY;
+    return base->xOpen(base, path, out, SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_READONLY |
+                       SQLITE_OPEN_MAIN_DB, actual);
+}
+
+static int peek_delete(sqlite3_vfs *v, const char *path, int sync) {
+    (void)v;
+    (void)path;
+    (void)sync;
+    return SQLITE_READONLY;
+}
+
+int32_t inn_inspect(const char *s, size_t n, int32_t wal) {
+    static sqlite3_vfs reader;
+    char p[PATH_MAX];
+    if (db[0] || !name(p, s, n) || !secure_file(p, 0)) return 0;
+    int flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW;
+    if (wal) {
+        char log[PATH_MAX + 5];
+        snprintf(log, sizeof(log), "%s-wal", p);
+        if (!secure_file(log, 0)) return 0;
+        if (!reader.zName) {
+            sqlite3_vfs *base = sqlite3_vfs_find("unix-none");
+            if (!base) return 0;
+            reader = *base;
+            reader.zName = "blood-inspection";
+            reader.pAppData = base;
+            reader.xOpen = peek_open;
+            reader.xDelete = peek_delete;
+            if (sqlite3_vfs_register(&reader, 0) != SQLITE_OK) return 0;
+        }
+        if (sqlite3_open_v2(p, &db[0], flags, reader.zName) != SQLITE_OK) return 0;
+    } else {
+        // Immutable mode avoids creating an empty WAL or SHM. Escape any
+        // filename bytes that could change the SQLite URI interpretation.
+        char uri[3 * PATH_MAX + 32] = "file:";
+        char *next = uri + 5;
+        for (const unsigned char *b = (const unsigned char *)p; *b; ++b) {
+            if (*b == '%' || *b == '?' || *b == '#') {
+                snprintf(next, 4, "%%%02X", *b);
+                next += 3;
+            } else *next++ = *b;
+        }
+        strcpy(next, "?immutable=1");
+        if (sqlite3_open_v2(uri, &db[0], flags | SQLITE_OPEN_URI, NULL) != SQLITE_OK) return 0;
+    }
+    return sqlite3_db_config(db[0], SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, NULL) == SQLITE_OK;
 }
 
 int32_t inn_open(int32_t slot, const char *s, size_t n, int32_t create) {

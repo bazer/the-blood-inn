@@ -1,0 +1,35 @@
+namespace inn
+
+// Stat includes device, inode, length, mode, mtime and ctime. No decision
+// based on this unlocked observation can authorize a write by itself.
+@derive(Eq)
+struct FileSet { db: std.sys.Stat, wal: Option<std.sys.Stat> }
+
+fn observe_files(file: str) -> FileSet needs { std.sys.Fs } fails { Fault } {
+    if exists("$file-journal") { fail busy() }
+    let .Ok(db) = try std.sys.Fs.stat(file) else { fail invalid_pool() }
+    let wal: Option<std.sys.Stat> = try std.sys.Fs.stat("$file-wal")
+    FileSet { db, wal }
+}
+
+fn inspect_once(file: str, root: str, hint: str, wal: bool) -> Catalog needs { Native, Registry } fails { Fault } {
+    defer Native.close_slot(REG)
+    if Native.inspect(file, if wal { 1 } else { 0 }) != 1 { fail invalid_pool() }
+    if wal {
+        if scalar(REG, "PRAGMA locking_mode=EXCLUSIVE", [])? != "exclusive" { fail invalid_pool() }
+        exec_sql(REG, "PRAGMA temp_store=MEMORY", [])?
+    }
+    exec_sql(REG, "PRAGMA query_only=ON", [])?
+    identify(root, hint)?
+}
+
+fn inspect_catalog(file: str, root: str, hint: str) -> Catalog needs { Native, Registry, std.sys.Fs } fails { Fault } {
+    for _ in 0..64 {
+        let before = observe_files(file)?
+        let found = try inspect_once(file, root, hint, !before.wal.is_none())
+        if before != observe_files(file)? { continue }
+        let .Ok(catalog) = found else { fail invalid_pool() }
+        return catalog
+    }
+    fail busy()
+}
