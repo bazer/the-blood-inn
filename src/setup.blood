@@ -1,0 +1,191 @@
+namespace inn
+
+const ADMIN: i32 = 3
+
+fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? true
+}
+
+fn initialize(req: Request) -> str needs { Native, Registry, std.sys.Fs, std.sys.Random } fails { Fault } {
+    let root = req.root
+    let data = "$root/.repo-pool-bend"
+    if exists(data) {
+        let known = open_registry(root)?
+        if req.verb == "create" {
+            let settings = Registry.query(REG, "SELECT name,time_zone FROM settings", [])?
+            if (req.name != "" && req.name != settings[0]) || (req.zone != "" && req.zone != settings[1]) {
+                fail bad_option("pool_exists", "The pool has a different name or time zone.")
+            }
+        }
+        return known
+    }
+    if !exists(root) && (try std.sys.Fs.create_dir(root)) is .Err { fail invalid_pool() }
+    let uid = id()?
+    let staging = "$root/.blood-setup-$uid"
+    if Native.dir(root, 1) != 1 || exists("$root/.git") || (try std.sys.Fs.create_dir(staging)) is .Err { fail invalid_pool() }
+    let name = if req.verb == "create" && req.name != "" { req.name.clone() } else { basename(root) }
+    let zone = if req.zone != "" { req.zone.clone() } else { "UTC" }
+    connect(REG, "$staging/pool.db", true)?
+    if scalar(REG, "PRAGMA journal_mode=WAL", [])? != "wal" { fail storage_error() }
+    begin(REG)?
+    registry_schema()?
+    exec_sql(REG, "INSERT INTO settings(singleton,id,root,name,time_zone) VALUES(1,?,?,?,?)", [uid.clone(), root.clone(), name, zone])?
+    commit(REG)?
+    // A competing creator must see either no registry or a complete gate.
+    Native.close_slot(REG)
+    if (try std.sys.Fs.write_atomic("$staging/blood-id", uid)) is .Err { fail storage_error() }
+    if Native.publish(staging, data) != 1 { fail busy() }
+    open_registry(root)?
+}
+
+fn config(req: Request, uid: str) -> Pool needs { Registry } fails { Fault } {
+    let repo = req.repo.clone()
+    if repo == "" && req.verb == "create" { repo = source_name(req.source) }
+    if repo == "" || req.verb == "set-sync" || req.verb == "expand" { repo = choose_repo(repo)? }
+    if !safe_name(repo) { fail usage() }
+    let row = Registry.query(REG, "SELECT base_branch,remote,remote_identity,sync_mode FROM repositories WHERE name=?", [repo.clone()])?
+    let p = Pool { root: req.root.clone(), uid: uid.clone(), data: "${req.root}/.repo-pool-bend", repo,
+        base: if req.base == "" { "main" } else { req.base.clone() },
+        remote: if req.remote == "" { "origin" } else { req.remote.clone() }, identity: "",
+        sync: if req.sync == "" { "on-book" } else { req.sync.clone() } }
+    if row.is_empty() { return p }
+    if (req.base != "" && req.base != row[0]) || (req.remote != "" && req.remote != row[1]) ||
+        (req.verb != "set-sync" && req.sync != "" && req.sync != public_mode(row[3])) {
+        fail bad_option("repo_exists", "Different repository settings. Check git blood pool.")
+    }
+    Pool { base: row[0].clone(), remote: row[1].clone(), identity: row[2].clone(), sync: public_mode(row[3]), ..p }
+}
+
+fn save_config(p: Pool) needs { Registry } fails { Fault } {
+    exec_sql(REG, "INSERT INTO repositories VALUES(?,?,?,?,?) ON CONFLICT(name) DO NOTHING",
+        [p.repo.clone(), p.base.clone(), p.remote.clone(), p.identity.clone(), db_mode(p.sync)])?
+    if scalar(REG, "SELECT count(*) FROM repositories WHERE name=? AND base_branch=? AND remote=? AND remote_identity=? AND sync_mode IN (?,?)",
+        [p.repo.clone(), p.base.clone(), p.remote.clone(), p.identity.clone(), db_mode(p.sync), if p.sync == "both" { "ff-only" } else { db_mode(p.sync) }])? != "1" { fail stale() }
+}
+
+fn mismatch() -> Fault {
+    bad_option("remote_mismatch", "Source does not match the repository binding.")
+}
+
+fn check_clone(p: Pool) needs { Native, Git, std.sys.Fs } fails { Fault } {
+    let path = p.path
+    if !contained(p.root, path) || Native.dir(path, 0) != 1 || Native.dir("$path/.git", 0) != 1 ||
+        exists("$path/.git/objects/info/alternates") || exists("$path/.git/commondir") ||
+        exists("$path/.git/repo-pool.db") || exists("$path/.repo-pool-bend") ||
+        (Git.run(["-C", path.clone(), "rev-parse", "--show-toplevel"], "") ?? "") != path ||
+        (Git.run(["-C", path.clone(), "rev-parse", "--absolute-git-dir"], "") ?? "") != "$path/.git" {
+        fail bad_option("invalid_checkout", "Use an independent clone inside the disposable workspace.")
+    }
+    let parent = parent_dir(path)
+    while parent != parent_dir(p.root) && parent != "" && parent != "/" {
+        if exists("$parent/.git") || (parent != p.root && exists("$parent/.repo-pool-bend")) {
+            fail bad_option("invalid_checkout", "Use a clone outside other checkouts and pools.")
+        }
+        parent = parent_dir(parent)
+    }
+    if p.identity != "" || p.sync != "none" {
+        let source = remote_source(path, p.remote) ?? ""
+        if !transport_source(source) || (p.identity != "" && digest(source) != p.identity) { fail mismatch() }
+    }
+    if p.sync != "none" {
+        let upstream = Git.run(["-C", path.clone(), "for-each-ref", "--format=%(upstream)", "refs/heads/${p.base}"], "") ?? ""
+        if upstream != "refs/remotes/${p.remote}/${p.base}" { fail bad_option("upstream_invalid", "Check the base branch and upstream.") }
+    }
+}
+
+fn write_marker(p: Pool, nonce: str) needs { Native, Registry, std.sys.Fs, std.sys.Random } fails { Fault } {
+    let tmp = "${p.marker}.${id()?}"
+    if exists(p.marker) || exists(tmp) { fail bad_option("binding_invalid", "This clone already has a pool marker.") }
+    connect(MARK, tmp, true)?
+    begin(MARK)?
+    marker_schema()?
+    exec_sql(MARK, "INSERT INTO binding VALUES(1,?,?)", [p.uid.clone(), p.name.clone()])?
+    exec_sql(MARK, "INSERT INTO location VALUES(1,?)", [p.root.clone()])?
+    exec_sql(MARK, "INSERT INTO publication VALUES(?)", [nonce.clone()])?
+    commit(MARK)?
+    Native.close_slot(MARK)
+    if Native.publish(tmp, p.marker) != 1 { fail bad_option("binding_invalid", "Cannot publish the room marker.") }
+}
+
+fn clone_key(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    digest("${file_key(path)?}/${file_key("$path/.git")?}")
+}
+
+fn finish_room(p: Pool, nonce: str) needs { Native, Registry, std.sys.Fs } fails { Fault } {
+    open_marker(p, true)?
+    defer Native.close_slot(MARK)
+    if !nonce.ends_with(clone_key(p.path)?) || scalar(MARK, "SELECT nonce FROM publication", [])? != nonce { fail invalid_pool() }
+    if (try std.sys.Fs.write_atomic("${p.marker}.blood", p.root)) is .Err { fail storage_error() }
+    begin(REG)?
+    save_config(p)?
+    validate_marker(p)?
+    exec_sql(REG, "INSERT INTO checkouts VALUES(?,?,?)", [p.name.clone(), p.repo.clone(), p.path.clone()])?
+    exec_sql(REG, "DELETE FROM pending_rooms WHERE name=? AND nonce=?", [p.name.clone(), nonce.clone()])?
+    if scalar(REG, "SELECT changes()", [])? != "1" { fail stale() }
+    commit(REG)?
+}
+
+// Keep a durable receipt across publication. A retry trusts only its own
+// marker nonce and checks the recorded source, destination and clone HEAD.
+fn publish_room(p: Pool, stage: str) needs { Native, Registry, Git, std.sys.Fs, std.sys.Random } fails { Fault } {
+    let pending = Registry.query(REG, "SELECT repository,files,nonce,head FROM pending_rooms WHERE name=?", [p.name.clone()])?
+    let nonce = ""
+    let from = stage.clone()
+    let tip = ""
+    if pending.is_empty() {
+        let dir = if stage == "" { p.path.clone() } else { stage.clone() }
+        nonce = "${id()?}-${clone_key(dir)?}"
+        tip = if stage == "" { p.path.clone() } else { git_head(stage)? }
+        begin(REG)?
+        save_config(p)?
+        exec_sql(REG, "INSERT INTO pending_rooms VALUES(?,?,?,?,?)", [p.name.clone(), p.repo.clone(), stage.clone(), nonce.clone(), tip.clone()])?
+        commit(REG)?
+    } else {
+        if p.repo != pending[0] || stage != pending[1] { fail stale() }
+        from = pending[1].clone()
+        nonce = pending[2].clone()
+        tip = pending[3].clone()
+    }
+    if from == "" {
+        if tip != p.path || !nonce.ends_with(clone_key(p.path)?) { fail stale() }
+        if !exists(p.marker) { write_marker(p, nonce)? }
+    } else {
+        if !from.starts_with("${p.root}/.blood-clone-") || parent_dir(from) != p.root { fail invalid_pool() }
+        if exists(from) {
+            let staged = room_at(p, p.name, from)
+            check_clone(staged)?
+            if git_head(from)? != tip || !nonce.ends_with(clone_key(from)?) { fail stale() }
+            if !exists(staged.marker) { write_marker(staged, nonce)? }
+            open_marker(staged, true)?
+            if scalar(MARK, "SELECT nonce FROM publication", [])? != nonce { fail stale() }
+            Native.close_slot(MARK)
+            if Native.publish(from, p.path) != 1 { fail fault("path_exists", "Destination already exists. Preserve it and inspect the pool.") }
+        }
+        check_clone(p)?
+        if git_head(p.path)? != tip { fail stale() }
+    }
+    finish_room(p, nonce)?
+}
+
+@derive(std.Json)
+struct Registered { name: str, repository: str, path: str }
+
+fn register(req: Request, cfg: Pool) -> str needs { Native, Registry, Git, std.sys.Fs, std.sys.Random } fails { Fault } {
+    let path = absolute(req.source)?
+    let name = if req.name == "" { basename(path) } else { req.name.clone() }
+    if !safe_name(name) { fail usage() }
+    let p = room_at(cfg, name, path)
+    check_clone(p)?
+    let found = Registry.query(REG, "SELECT name,repository,path FROM checkouts WHERE name=? OR path=? LIMIT 1", [name.clone(), path.clone()])?
+    if !found.is_empty() {
+        if found[0] != name || found[1] != p.repo || found[2] != path { fail bad_option("checkout_exists", "Checkout name or path already registered.") }
+        lock_room(p)?
+    } else {
+        if p.sync != "none" && p.identity == "" { p.identity = remote_identity(path, p.remote)? }
+        if exists(p.marker) && scalar(REG, "SELECT count(*) FROM pending_rooms WHERE name=? AND head=?", [name.clone(), path.clone()])? == "0" {
+            fail bad_option("binding_invalid", "This checkout already has a marker.")
+        }
+        publish_room(p, "")?
+    }
+    std.json.encode(Registered { name, repository: p.repo.clone(), path })
+}

@@ -1,87 +1,197 @@
 namespace inn
 
-const USAGE: str = "The Blood Inn 0.1.0-dev\nUsage: git blood --pool PATH COMMAND [--json]\n  pool create LOCAL_REPO [1] --sync none [--repo NAME]\n  book TASK [--repo NAME] [--session NAME]\n  room [--path] | resume | leave | retry [--session NAME]\nExperimental. Set BLOOD_INN_TEST_ROOT to the private parent of PATH."
+const USAGE: str = "The Blood Inn 0.1.0-dev\nRun git blood help commands for commands and options."
 
 struct Request {
     root: str = "", session: str = "", repo: str = "", verb: str = "",
     task: str = "", source: str = "", path_only: bool = false,
+    name: str = "", zone: str = "", remote: str = "", base: str = "", sync: str = "",
+    count: u64 = 1, dry: bool = false, legacy: str = "", stopped: bool = false,
 }
 
 fn usage() -> Fault {
     Fault { code: "usage", message: USAGE, status: 2 }
 }
 
+fn total_rooms(text: str) -> u64 fails { Fault } {
+    let n = std.num.parse_u64(text) ?? 0
+    if n < 1 || n > 1000 { fail bad_option("usage", "Choose a total of 1 to 1000 rooms.") }
+    n
+}
+
 fn parse(args: Vec<str>) -> Request needs { std.sys.Env } fails { Fault } {
-    let req = Request {}
+    let req = Request { verb: args[0].clone() }
     let pos: Vec<str> = []
-    let sync = ""
-    let i: u64 = 0
+    let flags: Vec<str> = []
+    let i = 1u64
     while i < args.len() {
         let arg = args[i]
         i += 1
+        if !arg.starts_with("-") { pos.push(arg.clone()); continue }
+        if flags.contains(arg) { fail usage() }
+        flags.push(arg.clone())
         match arg {
-            "--pool" | "--session" | "--repo" | "--sync" => {
+            "--path" => req.path_only = true
+            "--dry-run" => req.dry = true
+            "--legacy-stopped" => req.stopped = true
+            "--json" => {}
+            _ => {
                 if i == args.len() || args[i].trim() == "" || args[i].starts_with("--") { fail usage() }
                 let val = args[i]
                 match arg {
-                    "--pool" if req.root == "" => req.root = val.clone(),
-                    "--session" if req.session == "" => req.session = val.clone(),
-                    "--repo" if req.repo == "" => req.repo = val.clone(),
-                    "--sync" if sync == "" => sync = val.clone(),
-                    _ => fail usage(),
+                    "--session" => req.session = val.clone()
+                    "--repo" => req.repo = val.clone()
+                    "--sync" => req.sync = val.clone()
+                    "--name" => req.name = val.clone()
+                    "--base-branch" => req.base = val.clone()
+                    "--remote" => req.remote = val.clone()
+                    "--time-zone" => req.zone = val.clone()
+                    "--source" => req.source = val.clone()
+                    "--root" => req.legacy = val.clone()
+                    _ => fail usage()
                 }
                 i += 1
             }
-            "--path" => req.path_only = true
-            "--json" => {}
-            _ => {
-                if arg.starts_with("-") { fail usage() }
-                pos.push(arg.clone())
-            }
         }
     }
-    if pos.is_empty() || req.root == "" { fail usage() }
-    req.verb = pos[0].clone()
-    if req.path_only && req.verb != "room" { fail usage() }
+    if req.repo != "" && !safe_name(req.repo) { fail usage() }
     if req.verb == "pool" {
-        if pos.len() < 3 || pos.len() > 4 || pos[1] != "create" || sync != "none" { fail usage() }
-        if pos.len() == 4 && pos[3] != "1" { fail usage() }
-        req.source = pos[2].clone()
+        if pos.is_empty() {
+            if flags.len() > 0 && (flags.len() != 1 || flags[0] != "--json") { fail usage() }
+            return req
+        }
+        req.verb = pos[0].clone()
+        let config = req.verb == "register" || req.verb == "create" || req.verb == "import"
+        for flag in flags {
+            match flag {
+                "--repo" | "--json" => {}
+                "--base-branch" | "--remote" | "--sync" if config => {}
+                "--name" if req.verb == "create" || req.verb == "register" => {}
+                "--time-zone" if req.verb == "create" => {}
+                "--legacy-stopped" | "--root" if req.verb == "import" => {}
+                "--dry-run" if req.verb == "set-sync" => {}
+                "--source" if req.verb == "expand" => {}
+                _ => fail usage()
+            }
+        }
+        if !config && req.verb != "expand" && req.verb != "set-sync" { fail unknown_topic("pool ${req.verb}") }
+        if pos.len() < 2 { fail usage() }
+        match req.verb {
+            "create" if pos.len() <= 3 => {
+                req.source = pos[1].clone()
+                if pos.len() == 3 { req.count = total_rooms(pos[2])? }
+            }
+            "expand" if pos.len() == 3 && pos[1] == "to" => req.count = total_rooms(pos[2])?
+            "register" if pos.len() == 2 => req.source = pos[1].clone()
+            "import" if pos.len() == 2 && req.legacy != "" && req.repo != "" => req.source = pos[1].clone()
+            "set-sync" if pos.len() == 2 => req.sync = pos[1].clone()
+            _ => fail usage()
+        }
+        if req.sync != "" && req.sync != "on-book" && req.sync != "none" && req.sync != "both" { fail usage() }
         return req
     }
-    if sync != "" { fail usage() }
-    if req.verb == "book" {
-        if pos.len() != 2 || pos[1].trim() == "" { fail usage() }
-        req.task = pos[1].clone()
-    } else {
-        if pos.len() != 1 || req.repo != "" { fail usage() }
-        match req.verb {
-            "room" | "resume" | "leave" | "retry" => {}
+    for flag in flags {
+        match flag {
+            "--session" | "--json" => {}
+            "--repo" if req.verb == "book" => {}
+            "--path" if req.verb == "room" && !args.contains("--json") => {}
             _ => fail usage()
         }
     }
+    if req.verb == "book" {
+        if pos.len() != 1 || pos[0].trim() == "" { fail usage() }
+        req.task = pos[0].clone()
+    } else if !pos.is_empty() { fail usage() }
     if req.session == "" { req.session = std.sys.Env.var("CODEX_THREAD_ID") ?? "" }
     if req.session == "" { req.session = std.sys.Env.var("GIT_INN_SESSION") ?? "" }
     if req.session.trim() == "" { fail usage() }
     req
 }
 
-fn cli(args: Vec<str>) -> str needs { Native, Registry, Git, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fault } {
-    if args.is_empty() || args[0] == "help" || args[0] == "--help" || args[0] == "-h" { return USAGE }
-    if args[0] == "--version" {
-        if args.len() == 1 { return "git-blood 0.1.0-dev" }
-        if args.len() == 2 && args[1] == "--details" { return "git-blood 0.1.0-dev (Blood 0.0.22, Linux x86-64, schema 5)" }
-        fail usage()
+fn absolute(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let .Ok(resolved) = try std.sys.Fs.resolve(path) else { fail invalid_pool() }
+    resolved
+}
+
+fn source_name(source: str) -> str {
+    let name = basename(source)
+    if name.ends_with(".git") { name = name[0..name.len()-4].clone() }
+    name
+}
+
+struct Destination { root: str, external: str = "" }
+
+fn discover(parent: str) -> Destination needs { Native, std.sys.Fs } fails { Fault } {
+    let path = absolute(".")?
+    let external = ""
+    while path.starts_with("$parent/") {
+        if std.sys.Fs.exists("$path/.repo-pool-bend/pool.db") ?? false { return Destination { root: path.clone() } }
+        if external == "" && (std.sys.Fs.exists("$path/.git") ?? false) { external = path.clone() }
+        path = parent_dir(path)
     }
-    let req = parse(args)?
-    let parent = std.sys.Env.var("BLOOD_INN_TEST_ROOT") ?? ""
-    if parent == "" || parent == "/" || Native.dir(parent, 1) != 1 || req.root != "$parent/${basename(req.root)}" || !safe_name(basename(req.root)) {
-        fail fault("invalid_pool", "Use an absolute pool path directly under a private BLOOD_INN_TEST_ROOT.")
+    // A Blood-only sidecar points to the gate. Never open an arbitrary
+    // checkout database while searching for its pool.
+    let hint = "$external/.git/repo-pool-bend.db.blood"
+    if external != "" && Native.dir("$external/.git", 0) == 1 && Native.file(hint) == 1 {
+        let root = try { std.sys.Fs.read_text(hint)? } catch { _ => fail invalid_pool() }
+        return Destination { root: root.clone(), external: external.clone() }
+    }
+    fail bad_option("pool_not_found", "Specify --pool PATH or set REPO_POOL.")
+}
+
+fn cli(raw: Vec<str>) -> str needs { Terminal, Native, Registry, Git, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Fault } {
+    let args: Vec<str> = []
+    let explicit = ""
+    let i = 0u64
+    while i < raw.len() {
+        if raw[i] == "--pool" {
+            i += 1
+            if i == raw.len() || explicit != "" || raw[i].trim() == "" || raw[i].starts_with("-") { fail usage() }
+            explicit = raw[i].clone()
+        } else { args.push(raw[i].clone()) }
+        i += 1
+    }
+    if args.contains("--version") { return help_cli(raw)? }
+    if args.is_empty() || args.contains("--help") || args.contains("-h") { return help_cli(args)? }
+    let verb = args[0]
+    let req = Request {}
+    match verb {
+        "book" | "room" | "resume" | "leave" | "retry" | "pool" => req = parse(args)?
+        "status" | "history" | "doctor" | "instructions" => { let _ = view_options(args)? }
+        "maintenance" => { let _ = maintenance_usage(args)? }
+        _ => return help_cli(args)?
     }
     Native.private_mode()
     defer Native.close_all()
-    if req.verb == "pool" { return create(req)? }
-    booking_command(req)?
+    let parent = std.sys.Env.var("BLOOD_INN_TEST_ROOT") ?? ""
+    if parent == "" || parent == "/" || Native.dir(parent, 1) != 1 { fail invalid_pool() }
+    if explicit == "" { explicit = std.sys.Env.var("REPO_POOL") ?? "" }
+    if explicit == "" && req.verb == "create" { explicit = source_name(req.source) }
+    let dest = if explicit != "" { Destination { root: absolute(explicit)? } } else { discover(parent)? }
+    let root = dest.root
+    if root != "$parent/${basename(root)}" || !safe_name(basename(root)) { fail invalid_pool() }
+    req.root = root.clone()
+    if verb == "pool" && dest.external == "" { return display_reply(req, pool_cli(req)?, args.contains("--json"))? }
+    match try open_registry(root) {
+        .Err(e) => {
+            if verb == "doctor" && args.contains("--sandbox") { return inspect_cli("", args)? }
+            fail e
+        }
+        .Ok(_) => {}
+    }
+    if dest.external != "" {
+        let row = Registry.query(REG, "SELECT name FROM checkouts WHERE path=?", [dest.external.clone()])?
+        if row.is_empty() { fail bad_option("binding_invalid", "Checkout location changed.") }
+        let p = load_room(root, row[0])?
+        open_marker(p, false)?
+        Native.close_slot(MARK)
+        if verb == "pool" { Native.close_slot(REG); return display_reply(req, pool_cli(req)?, args.contains("--json"))? }
+    }
+    match verb {
+        "maintenance" => maintenance_cli(root, args)?
+        "status" | "history" | "doctor" | "instructions" => inspect_cli(root, args)?
+        _ => display_reply(req, booking_command(req)?, args.contains("--json"))?
+    }
 }
 
 fn report(err: Fault, json: bool) needs { std.sys.Stdio } {
@@ -89,19 +199,19 @@ fn report(err: Fault, json: bool) needs { std.sys.Stdio } {
         let code = std.json.encode(err.code)
         let msg = std.json.encode(err.message)
         std.sys.Stdio.eprintln("{\"error\":{\"code\":$code,\"message\":$msg${err.details}}}")
-    } else { std.sys.Stdio.eprintln("${err.code}: ${err.message}") }
+    } else { std.sys.Stdio.eprintln(err.message) }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let args = std.os.args()
-    provide { Native, SQLite, LocalGit } {
+    provide { Native, SQLite, LocalGit, Terminal } {
         match try cli(args) {
             .Ok(result) => {
-                if (try std.sys.Stdio.write_out("$result\n")) is .Err { return 1 }
+                if result != "" && (try std.sys.Stdio.write_out("$result\n")) is .Err { return 1 }
                 0
             }
             .Err(err) => {
-                report(err, args.contains("--json"))
+                if err.code != "" { report(err, args.contains("--json") || !std.sys.Stdio.is_tty(2)) }
                 err.status
             }
         }

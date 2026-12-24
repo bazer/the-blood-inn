@@ -5,6 +5,6 @@ Package {
     test_deps: [Dep { name: "verify" }]
     ffi: Ffi {
         symbols: ["inn_*"]
-        common: Link { c_sources: ["platform.c"], libs: ["sqlite3"] }
+        common: Link { c_sources: ["platform.c", "terminal.c"], libs: ["sqlite3"] }
     }
 }

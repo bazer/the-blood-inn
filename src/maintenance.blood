@@ -114,11 +114,6 @@ fn reviewed_room(root: str, room: str, now: u64) -> ReviewedRoom needs { Registr
     }
 }
 
-fn file_key(path: str) -> str needs { std.sys.Fs } fails { Fault } {
-    let .Ok(info) = try std.sys.Fs.stat(path) else { fail invalid_pool() }
-    "${info.dev}:${info.inode}"
-}
-
 fn review_binding(r: ReviewedRoom) -> str needs { std.sys.Fs } fails { Fault } {
     let files = "${file_key(r.path)?}:${file_key("${r.path}/.git")?}:${file_key(r.marker)?}"
     let parts: Vec<str> = [files.clone(), r.path.clone(), r.repo.clone(), r.base.clone(), r.remote.clone(), r.identity.clone(), r.policy.clone()]

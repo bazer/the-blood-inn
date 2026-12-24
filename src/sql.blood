@@ -7,6 +7,8 @@ extern service Native {
     fn idle(path: [u8]) -> i32 = "inn_idle"
     fn connect(slot: i32, path: [u8], create: i32) -> i32 = "inn_open"
     fn attached() -> i32 = "inn_attached"
+    fn close_slot(slot: i32) = "inn_close_slot"
+    fn publish(src: [u8], dst: [u8]) -> i32 = "inn_publish"
     fn close_all() = "inn_close_all"
     fn prepare(slot: i32, sql: [u8], count: u64) -> i32 = "inn_prepare"
     fn bind(index: u64, x: [u8]) -> i32 = "inn_bind"

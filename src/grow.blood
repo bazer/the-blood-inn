@@ -1,0 +1,142 @@
+namespace inn
+
+@derive(std.Json)
+struct Created {
+    repository: str, root: str, base_branch: str, sync_mode: str, remote: str,
+    total: u64, added: Vec<str>, paths: Vec<str>, unavailable: Vec<str>, healthy: bool, issues: Vec<str>, next: str,
+}
+
+fn inventory() -> str needs { Registry } fails { Fault } {
+    scalar(REG, "SELECT json_object('name',name,'root',root,'time_zone',time_zone,'repositories',json((SELECT json_group_array(json(item)) FROM (SELECT json_object('name',r.name,'base_branch',base_branch,'remote',remote,'sync_mode',CASE sync_mode WHEN 'on-claim' THEN 'on-book' WHEN 'ff-only' THEN 'both' ELSE sync_mode END,'rooms',json((SELECT json_group_array(json_object('name',name,'path',path)) FROM (SELECT name,path FROM checkouts WHERE repository=r.name ORDER BY name)))) AS item FROM repositories r ORDER BY r.name)))) FROM settings", [])?
+}
+
+fn room_count(repo: str) -> u64 needs { Registry } fails { Fault } {
+    number(scalar(REG, "SELECT count(*) FROM checkouts WHERE repository=?", [repo.clone()])?)?
+}
+
+fn room_index(p: Pool, index: u64) -> Pool needs { Registry } fails { Fault } {
+    load_room(p.root, scalar(REG, "SELECT name FROM checkouts WHERE repository=? ORDER BY name LIMIT 1 OFFSET ?", [p.repo.clone(), "$index"])?)?
+}
+
+fn clone_source(req: Request, p: Pool) -> str needs { Native, Registry, Git, std.sys.Fs } fails { Fault } {
+    let source = req.source.clone()
+    if source == "" {
+        for i in 0..room_count(p.repo)? {
+            let room = room_index(p, i)?
+            if !(view_marker(room, false) ?? false) { continue }
+            let url = remote_source(room.path, p.remote) ?? ""
+            if url != "" && digest(url) == p.identity { return url }
+        }
+        fail bad_option("source_unbound", "Supply the original source for this repository.")
+    }
+    if !source.contains(":") && !source.starts_with("/") { source = absolute(source)? }
+    if !transport_source(source) { fail bad_option("invalid_source", "Use a trusted Git source without credentials.") }
+    if p.identity != "" && p.identity != digest(source) { fail mismatch() }
+    source
+}
+
+fn grow(req: Request, cfg: Pool) -> str needs { Native, Registry, Git, std.sys.Fs, std.sys.Random } fails { Fault } {
+    let p = cfg.clone()
+    let total = room_count(p.repo)?
+    let added: Vec<str> = []
+    let index = 0u64
+    if total > 0 && p.identity == "" && req.count > total { fail bad_option("source_unbound", "Use pool create with a new repository.") }
+    let source = if req.count > total || req.source != "" { clone_source(req, p)? } else { "" }
+    if p.identity == "" { p.identity = digest(source) }
+    while total < req.count {
+        let pending = Registry.query(REG, "SELECT name,files FROM pending_rooms WHERE repository=? AND files<>'' LIMIT 1", [p.repo.clone()])?
+        let name = "repo-$index"
+        let stage = ""
+        if pending.is_empty() {
+            index += 1
+            if scalar(REG, "SELECT count(*) FROM (SELECT name FROM checkouts UNION SELECT name FROM pending_rooms) WHERE name=?", [name.clone()])? != "0" { continue }
+            if exists("${p.root}/$name") { fail fault("path_exists", "Checkout destination already exists.") }
+            stage = "${p.root}/.blood-clone-${id()?}"
+            let args: Vec<str> = ["clone", "--no-local", "--origin", p.remote.clone(), "--branch", p.base.clone(), "--", source.clone(), stage.clone()]
+            if (try Git.run(args, "")) is .Err {
+                let path = std.json.encode("${p.root}/$name")
+                let created = std.json.encode(added)
+                fail Fault { code: "clone_failed", status: 4, message: "Clone failed. Check source, branch and access, then retry.",
+                    details: ",\"details\":{\"path\":$path,\"total\":$total,\"added\":$created}" }
+            }
+            let candidate = room_at(p, name, stage)
+            check_clone(candidate)?
+            if sync_ready(candidate)? != "" { fail fault("not_ready", "The clone must be clean on its base branch.") }
+        } else {
+            name = pending[0].clone()
+            stage = pending[1].clone()
+            if !safe_name(name) { fail invalid_pool() }
+        }
+        let room = room_at(p, name, "${p.root}/$name")
+        publish_room(room, stage)?
+        added.push(room.path.clone())
+        total += 1
+    }
+    let paths: Vec<str> = []
+    let unavailable: Vec<str> = []
+    let issues: Vec<str> = []
+    for i in 0..total {
+        let room = room_index(p, i)?
+        paths.push(room.path.clone())
+        let git = local_view(room, false) ?? GitView { note: "unavailable" }
+        if git.note != "" && scalar(REG, "SELECT count(*) FROM leases WHERE checkout=?", [room.name.clone()])? == "0" {
+            unavailable.push(room.name.clone())
+            issues.push("${room.name} unavailable ${git.note}")
+        }
+    }
+    let action = if unavailable.is_empty() { "book TASK" } else { "status --details" }
+    let next = "git blood --pool '${p.root.replace("'","'\\''")}' $action --repo ${shell_repo(p.repo)}"
+    std.json.encode(Created { repository: p.repo.clone(), root: p.root.clone(), base_branch: p.base.clone(),
+        sync_mode: p.sync.clone(), remote: p.remote.clone(), total, added, paths, healthy: unavailable.is_empty(), unavailable, issues, next })
+}
+
+@derive(std.Json)
+struct Policy { repository: str, old_sync: str, new_sync: str, dry_run: bool, changed: bool }
+
+fn require_idle(repo: str) needs { Registry } fails { Fault } {
+    if scalar(REG, "SELECT count(*) FROM leases JOIN checkouts ON name=checkout WHERE repository=?", [repo.clone()])? != "0" ||
+        scalar(REG, "SELECT count(*) FROM pending_rooms WHERE repository=?", [repo.clone()])? != "0" {
+        fail fault("repo_busy", "Return all reservations and finish pending setup for this repository first.")
+    }
+}
+
+fn set_sync(req: Request, p: Pool) -> str needs { Native, Registry, Git, std.sys.Fs } fails { Fault } {
+    require_idle(p.repo)?
+    if req.sync != "none" {
+        if p.identity == "" { fail bad_option("source_unbound", "No verifiable source for this repository.") }
+        for i in 0..room_count(p.repo)? {
+            let room = room_index(p, i)?
+            lock_room(room)?
+            check_clone(Pool { sync: req.sync.clone(), ..room })?
+            Native.close_slot(MARK)
+        }
+    }
+    let changed = !req.dry && p.sync != req.sync
+    if changed {
+        begin(REG)?
+        require_idle(p.repo)?
+        save_config(p)?
+        exec_sql(REG, "UPDATE repositories SET sync_mode=? WHERE name=?", [db_mode(req.sync), p.repo.clone()])?
+        commit(REG)?
+    }
+    std.json.encode(Policy { repository: p.repo.clone(), old_sync: p.sync.clone(), new_sync: req.sync.clone(), dry_run: req.dry, changed })
+}
+
+fn pool_cli(req: Request) -> str needs { Native, Registry, Git, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fault } {
+    if req.zone != "" && (req.zone.contains("..") || req.zone.starts_with("/") || !exists("/usr/share/zoneinfo/${req.zone}")) {
+        fail bad_option("invalid_time_zone", "Unknown time zone. Check system tzdata.")
+    }
+    if (req.name != "" && !safe_name(req.name)) || (req.remote != "" && !safe_name(req.remote)) { fail usage() }
+    if req.base != "" && (req.base.starts_with("-") || (try Git.run(["check-ref-format", "refs/heads/${req.base}"], "")) is .Err) { fail usage() }
+    if req.verb == "import" { return legacy_import(req)? }
+    let uid = if req.verb == "create" || req.verb == "register" { initialize(req)? } else { open_registry(req.root)? }
+    if req.verb == "pool" { return inventory()? }
+    connect(ADMIN, "${req.root}/.repo-pool-bend/setup.db", true)?
+    begin(ADMIN)?
+    let p = config(req, uid)?
+    match req.verb {
+        "register" => register(req, p)?
+        "set-sync" => set_sync(req, p)?
+        _ => grow(req, p)?
+    }
+}

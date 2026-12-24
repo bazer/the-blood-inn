@@ -1,0 +1,102 @@
+namespace inn
+
+// Format the committed reply. Reading the live pool here could show a
+// different lease or policy if a second process has already changed it.
+fn field(v: std.json.Value, key: str) -> str {
+    let .Ok(value) = try v.get(key) else { return "" }
+    let text = value.as_str() ?? value.encode()
+    safe_line(text)
+}
+
+fn list_field(v: std.json.Value, key: str) -> Vec<str> {
+    let items: Vec<str> = []
+    let .Ok(values) = try v.get(key) else { return items }
+    for i in 0..values.len() {
+        let .Ok(item) = try values.at(i) else { continue }
+        if key == "reservations" { items.push("${field(item,"room")} (${field(item,"state")})") }
+        else { items.push(safe_line(item.as_str() ?? "")) }
+    }
+    items
+}
+
+fn joined_list(v: std.json.Value, key: str) -> str {
+    let items = list_field(v, key)
+    if items.is_empty() { return "none" }
+    std.text.join(items, ", ")
+}
+
+fn print_inventory(v: std.json.Value) -> str fails { Fault } {
+    let name = std.json.encode(field(v,"name"))
+    let root = std.json.encode(field(v,"root"))
+    let text = "$name  $root  ${field(v,"time_zone")}"
+    let .Ok(repos) = try v.get("repositories") else { fail storage_error() }
+    for i in 0..repos.len() {
+        let .Ok(repo) = try repos.at(i) else { fail storage_error() }
+        let mode = match field(repo,"sync_mode") {
+            "none" => "never fetch"
+            "both" => "fetch on booking and return"
+            _ => "fetch on booking"
+        }
+        text.push("\n${field(repo,"name")}  ·  ${field(repo,"base_branch")}  ·  ${field(repo,"remote")}  ·  $mode")
+        let .Ok(rooms) = try repo.get("rooms") else { fail storage_error() }
+        if rooms.len() == 0 { text.push("\n  No rooms") }
+        for j in 0..rooms.len() {
+            let .Ok(room) = try rooms.at(j) else { fail storage_error() }
+            text.push("\n  ${field(room,"name")}  ${std.json.encode(field(room,"path"))}")
+        }
+    }
+    text
+}
+
+fn print_import(v: std.json.Value) -> str {
+    let n = field(v,"events")
+    let next = "Check doctor, status and history before booking."
+    if field(v,"already_imported") == "true" {
+        return "Already imported. No changes.\nRooms: ${field(v,"checkouts")}\nHistory events: $n\n$next"
+    }
+    let heading = "Import complete."
+    if field(v,"dry_run") == "true" {
+        heading = "Import preview. No changes."
+        next = "Stop all Python writers, back up the final file and preview it again.\nRepeat with --legacy-stopped to import."
+    }
+    "$heading\nRooms: ${joined_list(v,"rooms")}\nMissing clones: ${joined_list(v,"missing")}\nActive reservations: ${joined_list(v,"reservations")}\nHistory events: $n\n$next"
+}
+
+fn summary(req: Request, v: std.json.Value) -> str fails { Fault } {
+    let room = field(v,"checkout")
+    let repo = field(v,"repository")
+    let path = field(v,"path")
+    let branch = field(v,"branch")
+    match req.verb {
+        "pool" => print_inventory(v)?
+        "create" | "expand" => {
+            let total = field(v,"total")
+            let unit = if total == "1" { "room" } else { "rooms" }
+            let text = "$repo  $total $unit\nPool  ${std.json.encode(req.root)}"
+            for added in list_field(v,"added") { text.push("\nAdded  ${std.json.encode(added)}") }
+            for issue in list_field(v,"issues") { text.push("\n$issue") }
+            "$text\n${field(v,"next")}"
+        }
+        "register" => "Registered ${field(v,"name")} in $repo\n$path"
+        "set-sync" => {
+            let status = if req.dry { "preview" } else if field(v,"changed") == "true" { "saved" } else { "unchanged" }
+            "$repo  ${field(v,"old_sync")} → ${field(v,"new_sync")} ($status)"
+        }
+        "import" => print_import(v)
+        "room" => "$room  $repo  $branch\n$path"
+        "resume" => "Resumed $room (claimed)\nBranch: $branch\n$path"
+        _ => {
+            if field(v,"status") == "free" { return "Returned $room (free)" }
+            "Booked $room (claimed)\n$path"
+        }
+    }
+}
+
+fn display_reply(req: Request, result: str, json: bool) -> str needs { Terminal, std.sys.Stdio } fails { Fault } {
+    if req.path_only { return result.clone() }
+    let human = !json && Terminal.tty(1) == 1
+    if !human && req.verb != "create" && req.verb != "expand" { return result.clone() }
+    let .Ok(v) = try std.json.Value.parse(result) else { fail storage_error() }
+    let text = if human { summary(req, v)? } else { result.clone() }
+    health_result(field(v, "healthy") != "false", text)?
+}

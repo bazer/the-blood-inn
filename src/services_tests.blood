@@ -31,10 +31,10 @@ test "a clock jump cannot transfer ownership" {
 
 test "Git and registry failures propagate through service boundaries" {
     provide { FailedGit, RefuseWrites } {
-        assert (try perform("/test", "/marker", true)) is .Err
+        assert (try inspect_room("/test", true)) is .Err
         let lease = Lease { id: "1", owner: "alice", token: "secret", task: "a" }
         let d = start_claim(free_room(), lease, true, 1)
-        let .Err(event) = try write_event(d, lease, Work {}, 1) else { fail storage_error() }
+        let .Err(event) = try write_event("test", d, lease, Work {}, 1) else { fail storage_error() }
         assert event.code == "event"
         let .Err(save) = try commit(REG) else { fail storage_error() }
         assert save.code == "commit"
