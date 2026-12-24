@@ -21,10 +21,11 @@ an unknown verdict cannot establish a general theorem. The generated
 tests with up to 100 unavailable rooms and the separate induction
 argument below provide different evidence.
 
-## Further evidence from stages 8–10
+## Further evidence from stages 8–11
 
 The table below keeps the original 43 named tests as a baseline. The
-following results have different scopes. Run `make formal` to check them.
+following results have different scopes. Run `make formal` for the pure
+checks and `make test` to include process observations.
 
 | Subject | Evidence | Limit |
 | --- | --- | --- |
@@ -34,8 +35,12 @@ following results have different scopes. Run `make formal` to check them.
 | [One-room decisions](docs/refinement.md) | Model-checked against the domain using exact exploration and snapshot refinement | Two allocations and a finite set of identities, times and actions |
 | [Two ready rooms](docs/refinement.md#two-rooms-and-limits) | Tested all seven consistent assignments of Alice and Bob | Fixed inventory and a single booking or return per example |
 | [Ordered selection](docs/selection-proof.md) | **Proved** for the pure selector under the documented translation and iteration assumptions | Valid lease, fixed time, arbitrary finite input. The CLI scans SQLite separately |
+| [Live room selection](docs/stage-11.md) | Tested agreement on all 27 stable layouts and the single-room control. Detected a CLI-only fault. | Three candidates in one repository. Separate schedules for contention, Git failure and a competing booking. |
+| [Ownership and progress](docs/progress.md) | Model-checked five exhausted graphs. Replayed a stall for each omitted fairness condition. | Up to two rooms, three workers and three allocations. Progress requires the stated fairness assumptions. |
+| [Recovery history](docs/rebooking.md) | Tested linearizability of 14 observed steps and a separate injected delayed result. Rejected six altered traces. | Two generations in one room, plus a synthetic two-room check with one pool key |
+| [Durable effects](docs/durability.md) | Tested rows and events around both commits, lock inheritance and duplicate detection | Process death on local Linux fixtures with explicit retry |
 
-This general result covers `auto_skips_unavailable`, `auto_exhausted`
+The pure selection theorem covers `auto_skips_unavailable`, `auto_exhausted`
 and `auto_stops_at_first_ready`. Run `make induction` to check the
 certificate and its link to the current Blood source. The optional
 [Lean lemma](proofs/Selection.lean) assumes the three local equations.

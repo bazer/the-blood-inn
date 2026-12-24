@@ -5,6 +5,11 @@ the matching `verify` library. They require a proved verdict for each
 positive check and the specific violation for each negative check. A
 truncated graph, exhausted search or unknown verdict fails the suite.
 
+[Stage 11](progress.md) extends the two control graphs below with a
+third allocation, an explicit delayed delivery and a third worker.
+A [separate history check](rebooking.md) follows a real return and
+rebooking through pending states.
+
 ## Finite graphs
 
 [RoomRace and TwoRooms](../src/models_tests.blood) use exact exploration

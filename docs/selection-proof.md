@@ -14,7 +14,8 @@ a certificate against a restricted translation of the actual definitions.
 A separate Lean proof checks the list argument assuming the local equations.
 The running [`claim_available`](../src/booking.blood#L79-L110) queries
 SQLite, acquires locks and probes Git between reads. It does not call
-`select_room`. Transferring the result to that scan remains open.
+`select_room`. [Stage 11](stage-11.md) tests their agreement and gives a
+one-room counterexample for a changed CLI. General equivalence remains open.
 
 ## Reproduce
 

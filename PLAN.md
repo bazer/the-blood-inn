@@ -223,8 +223,24 @@ the full suite passes and compatibility claims match the recorded evidence.
   independently in [Lean](proofs/Selection.lean).
 
 Run `make induction` for the Blood proof or `make formal` for stages 8–10.
-Lean is optional. Relating the pure selector to the CLI's SQL scan,
-locks and Git observations remains open.
+Lean is optional.
+
+## 11. Connect the results to the running client
+
+- [x] [Compare the live scan with the selector](docs/stage-11.md) on a
+  stable inventory. Exercise lock contention, Git failure and a competing
+  claim between reads. Detect a skipped ready room in the CLI alone.
+- [x] [Expand the concurrency models](docs/progress.md) one dimension at
+  a time. Check ownership, binding and fair progress. Replay three stalls.
+- [x] [Capture return and rebooking](docs/rebooking.md) with separate
+  observations of pending work. Check an obsolete completion, the shared
+  pool key and invalid histories.
+- [x] [Check durable rows, history and locks](docs/durability.md) around
+  both commits of booking and return. Detect a duplicate stored event.
+
+Run `make scan rebooking` for the live comparisons and `make test` for
+all checks, including the earlier controls. General equivalence of the
+SQL scan and pure selector remains open.
 
 [inn]: https://github.com/bazer/the-git-inn/tree/831357f7cad778ad6e586af0617261400cd78b6c
 [cinch]: https://github.com/bazer/the-cinch-inn/tree/v0.1.0
