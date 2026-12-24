@@ -7,13 +7,14 @@ import os
 from pathlib import Path
 import pty
 import select
+import signal
 import sqlite3
 import subprocess as sp
 import sys
 import tempfile
 import time
 
-from compare import BASE, Fixture, require
+from compare import BASE, Fixture, require, wait_until
 
 
 def snapshot(pool):
@@ -92,6 +93,23 @@ def scenario(client):
         f.git("symbolic-ref", "ORIG_HEAD", ref)
         skip("symbolic")
         f.git("symbolic-ref", "--delete", "ORIG_HEAD")
+        if client == "blood":
+            for suffix in ("-wal", "-journal"):
+                sidecar = Path(str(f.marker) + suffix)
+                sidecar.write_bytes(b"unfinished transaction")
+                sidecar.chmod(0o600)
+                before = snapshot(f.pool)
+                require(not invoke("maintenance")["rooms"][0]["git"]["branches"], "interrupted marker")
+                skip("unavailable")
+                require(snapshot(f.pool) == before, "sidecar changed")
+                sidecar.unlink()
+            f.git("config", "filter.test.clean", "cat")
+            skip("unavailable_or_changed")
+            f.git("config", "--unset", "filter.test.clean")
+            f.git("remote", "set-url", "origin", "https://SECRET@example.invalid/path")
+            skip("remote_changed")
+            require("SECRET" not in json.dumps(invoke("maintenance")), "remote leaked")
+            f.git("remote", "set-url", "origin", str(f.root / "server.git"))
         dirty = f.room / "dirty"
         dirty.write_text("unsaved")
         skip("dirty_checkout")
@@ -135,6 +153,53 @@ def scenario(client):
         return preview, plan, report
 
 
+def prepared_transaction():
+    # Three data_version reads bracket the gate and the initial Git checks.
+    # Each yields one row plus SQLITE_DONE. The fourth starts after prepare.
+    with tempfile.TemporaryDirectory(prefix="blood-prepare-", dir="/tmp") as root:
+        hook = Path(root) / "pause.so"
+        sp.run(["cc", "-shared", "-fPIC", BASE / "tests/pause.c", "-o", hook,
+                "-ldl", "-lsqlite3"], check=True, cwd=root,
+               env={"PATH": "/usr/bin:/bin", "HOME": root})
+        f = Fixture(root, "blood", hook)
+        f.call("pool", "set-sync", "on-book", who=None, through_git=True)
+        f.git("branch", "topic")
+        tip = f.git("rev-parse", "HEAD")
+        args = f.args("maintenance", "remove", "--apply", "repo-0", "refs/heads/topic", tip, who=None)
+        env = f.env | dict(LD_PRELOAD=str(hook), STOP_REGISTRY=str(f.db),
+                           STOP_NUMBER="7", STOP_BEFORE="1", STOP_SQL="PRAGMA data_version")
+        for kill in (True, False):
+            with sp.Popen(args, cwd=root, env=env, stdout=sp.PIPE, stderr=sp.PIPE) as child:
+                try:
+                    wait_until(lambda: os.waitid(os.P_PID, child.pid, os.WSTOPPED | os.WEXITED |
+                                                 os.WNOHANG | os.WNOWAIT))
+                    lock = f.room / ".git/refs/heads/topic.lock"
+                    require(lock.is_file(), "transaction was not prepared")
+                    with closing(sqlite3.connect(f.marker, timeout=0)) as gate:
+                        try:
+                            gate.execute("BEGIN IMMEDIATE")
+                        except sqlite3.OperationalError as error:
+                            require("locked" in str(error), "unexpected SQLite error")
+                        else:
+                            raise AssertionError("room gate open during prepare")
+                    if kill:
+                        child.kill()
+                        require(child.communicate(timeout=10) == (b"", b""), "unexpected reply")
+                    else:
+                        with closing(sqlite3.connect(f.db)) as db:
+                            db.execute("UPDATE settings SET time_zone='Europe/Stockholm'")
+                            db.commit()
+                        child.send_signal(signal.SIGCONT)
+                        out, err = child.communicate(timeout=10)
+                        require(child.returncode == 4 and err == b"", "unexpected failure stream")
+                        require(json.loads(out)["failed"][0]["reason"] == "failed", "late registry change")
+                    wait_until(lambda: not lock.exists())
+                    require(f.git("rev-parse", "topic") == tip, "interrupted transaction lost branch")
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
+
 def installation():
     with tempfile.TemporaryDirectory(prefix="blood-prefix-", dir="/tmp") as home:
         prefix = Path(home) / "my tools"
@@ -176,6 +241,7 @@ def installation():
 
 if __name__ == "__main__":
     installation()
+    prepared_transaction()
     sample = scenario("blood")
     for reference in sys.argv[1:]:
         require(reference in ("inn", "cinch"), "unknown reference")
