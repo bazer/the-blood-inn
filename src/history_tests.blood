@@ -56,7 +56,8 @@ priv fn observed(client: u16, start: u64, end: u64, answer: Answer, id: u64) -> 
 }
 
 priv fn check_history(move h: Vec<verify.Call<Observation>>) needs { std.test.Asserts } {
-    verify.spec<BookHistory, Occupant, Observation>(BookHistory {}).linearizable(move h, name: "pool")
+    let proof = verify.spec<BookHistory, Occupant, Observation>(BookHistory {}).try_linearizable(move h, name: "pool")
+    proof.assert_proved()
 }
 
 priv fn impossible(move h: Vec<verify.Call<Observation>>) -> bool {

@@ -1,0 +1,67 @@
+codec_encoding
+codec_decoding
+codec_roundtrip
+domain_no_takeover
+domain_rejection_preserves_state
+domain_wrong_owner
+domain_wrong_token
+domain_heartbeat_only_refreshes_time
+domain_start_claim
+domain_unready_cannot_start
+domain_claim_succeeds
+domain_begin_release
+domain_release_succeeds
+domain_failure_retains_lease
+domain_resume_after_crash
+domain_resume_after_failure
+domain_wrong_task
+domain_lease_lifetime
+domain_phase_roundtrip
+domain_free_rejects_actions
+domain_invalid_lease_rejected
+domain_wrong_completion_rejected
+domain_blocked_needs_retry
+domain_duplicate_completion_rejected
+domain_auto_skips_unavailable
+domain_auto_exhausted
+domain_auto_stops_at_first_ready
+domain_no_second_search
+domain_saved_stops_booking
+domain_identical_booking
+domain_foreign_session
+domain_stale_reservation
+domain_binding_lifetime
+domain_completion
+domain_reuse_claimed
+domain_foreign_completion
+domain_wrong_pool
+domain_different_name
+domain_wrong_session_name
+domain_command_dispatch
+domain_local_problem
+domain_tracking_problem
+domain_wrong_branch
+domain_wrong_revision
+domain_wrong_base
+domain_wrong_tip
+domain_incomplete
+a concurrent winner may finish last
+a lost response permits a commit and an identical replay
+two winners, a changed identity and a loss before the winner starts are impossible
+pending observations require separate start and finish commits
+RoomRace and TwoRooms exhaust ownership and fair progress
+without eventual owner retry a stalled booking persists forever
+each missing check exposes the matching safety violation
+domain rejects the foreign return and obsolete result with the same token
+an old heartbeat cannot bypass a surviving child or authorize a second search
+stage 11 expanded races exhaust ownership and binding before fair progress
+stage 11 stalls replay when retry, child exit or Git success loses fairness
+rebooking uses one pool for two competing rooms
+desk_conformance
+desk_refinement
+desk_recovery
+selection_head_and_suffix
+selection_long_prefix
+a clock jump cannot transfer ownership
+Git and registry failures propagate through service boundaries
+two_room_decisions

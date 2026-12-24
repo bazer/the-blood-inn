@@ -93,9 +93,11 @@ pool key 0. A lost response becomes an optional, open-ended
 If it took effect, the first successful replay can reveal the unknown ID.
 
 **Tested** with one ordinary race and one lost response for each of Git
-Inn, Cinch and Blood. All six histories passed `Spec.linearizable`. Changing
-the loser of the Git Inn race to a successful claim with a different ID
-yielded a two-call conflict. The synthetic tests retain a minimal double
+Inn, Cinch and Blood. All six histories admitted a sequential order. The
+stage 12 runner checks for overlapping attempts, the correct reply pattern
+and a later replay before requiring `try_linearizable` to return Proved.
+Changing the loser of the Git Inn race to a successful claim with a
+different ID yielded a two-call conflict. The synthetic tests retain a minimal double
 win, a changed replay ID and a real-time ordering violation. They also
 use separate start and finish calls around a pending observation.
 

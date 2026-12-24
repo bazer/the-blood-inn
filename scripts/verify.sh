@@ -8,5 +8,5 @@ if [ -e "$file" ]; then
     exit 1
 fi
 trap 'rm -f "$file"' EXIT
-python3 scripts/history.py "$1"/{inn,cinch,blood}-{race,lost}.jsonl > "$file"
-"${BLOOD:-.tools/blood/blood}" test inn
+python3 scripts/history.py --suite "$1"/{inn,cinch,blood}-{race,lost}.jsonl > "$file"
+python3 scripts/check_tests.py
