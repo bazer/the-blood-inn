@@ -1,0 +1,36 @@
+namespace probe
+
+fn guarded(n: u64) -> Count {
+    if n <= 1000 { return n }
+    0
+}
+
+struct Invalid { value: u64 }
+
+fn bounded(n: u64) -> u64 requires n <= 1000 { n }
+
+fn result(n: u64, reject: bool) -> u64 fails { Invalid }
+    ensures { r => n <= 1000 && r <= 1000 } {
+    if reject { fail Invalid { value: n } }
+    n
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let n = std.num.parse_u64(args[1]) ?? 0
+    let value: u64 = match args[0] {
+        "raw" => n,
+        "guarded" => guarded(n),
+        "check" => match Count.check(n) { .Some(v) => v, .None => 0 },
+        "construct" => Count(n),
+        "requires" => bounded(n),
+        _ => try { result(n, args[0] == "fail")? } catch {
+            Invalid { value } => {
+                std.sys.Stdio.eprintln("rejected $value")
+                return 3
+            }
+        },
+    }
+    if (try std.sys.Stdio.write_out("$value\n")) is .Err { return 1 }
+    0
+}

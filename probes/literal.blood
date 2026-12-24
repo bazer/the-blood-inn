@@ -1,0 +1,5 @@
+namespace probe
+
+pub fn main() {
+    let n: Count = 1001
+}
