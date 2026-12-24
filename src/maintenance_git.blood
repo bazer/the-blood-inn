@@ -1,0 +1,109 @@
+namespace inn
+
+// Only local reads. In particular never ask Git to update a tracking branch.
+fn review_git(path: str, args: Vec<str>) -> str needs { Git } fails { Fault } {
+    let cmd: Vec<str> = ["-C", path.clone(), "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false"]
+    for arg in args { cmd.push(arg.clone()) }
+    Git.run(cmd, "")?
+}
+
+fn quiet_refs(dir: str, depth: u64) -> bool needs { std.sys.Fs } {
+    if depth > 64 { return false }
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return false }
+    for entry in entries {
+        if entry.name.ends_with(".lock") || !review_ref("refs/${entry.name}") { return false }
+        if entry.kind == .Dir {
+            if !quiet_refs("$dir/${entry.name}", depth + 1) { return false }
+        } else if entry.kind != .File { return false }
+    }
+    true
+}
+
+fn review_safety(r: ReviewedRoom) -> str needs { Git, std.sys.Fs } fails { Fault } {
+    let path = r.path
+    let bad = "unavailable_or_changed"
+    if !review_ref("refs/heads/${r.base}") || !review_name(r.remote) || !review_ref("refs/remotes/${r.remote}/${r.base}") { return bad }
+    if Git.ongoing(path)? { return "git_in_progress" }
+    for leaf in ["packed-refs.lock", "HEAD.lock", "config.lock"] {
+        if std.sys.Fs.exists("$path/.git/$leaf") ?? true { return "git_in_progress" }
+    }
+    for leaf in ["shallow", "info/grafts", "refs/replace", "objects/info/alternates", "worktrees", "commondir", "modules", "../.gitmodules"] {
+        if std.sys.Fs.exists("$path/.git/$leaf") ?? true { return bad }
+    }
+    if !quiet_refs("$path/.git/refs", 0) { return bad }
+    let keys = review_git(path, ["config", "--local", "--includes", "--name-only", "--list"])?
+    for key in keys.split("\n") {
+        if key.starts_with("filter.") || key.starts_with("submodule.") || key.starts_with("include.") || key.starts_with("includeif.") ||
+            key.starts_with("url.") || key.starts_with("extensions.") || key.ends_with(".promisor") || key.starts_with("core.fsmonitor") ||
+            key == "core.worktree" || key == "core.sparsecheckout" || key == "core.alternaterefscommand" { return bad }
+    }
+    if review_git(path, ["rev-parse", "--show-toplevel"])? != path { return bad }
+    let index = review_git(path, ["ls-files", "--stage"])?
+    for entry in index.split("\n") { if entry.starts_with("160000 ") { return bad } }
+    if review_git(path, ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"])? != "" { return "dirty_checkout" }
+    if r.policy == "none" { return "upstream_unverified" }
+    if remote_identity(path, r.remote)? != r.identity { return "remote_changed" }
+    ""
+}
+
+fn direct_tip(path: str, ref: str) -> str needs { Git } fails { Fault } {
+    let result = review_git(path, ["for-each-ref", "--format=%(objectname):%(objecttype):%(refname):%(symref):end", ref.clone()])?
+    let fields = result.split(":")
+    if fields.len() != 5 || !full_tip(fields[0]) || fields[1] != "commit" || fields[2] != ref || fields[3] != "" || fields[4] != "end" { fail invalid_pool() }
+    fields[0].clone()
+}
+
+// Read root aliases too. An alias outside refs/heads can dangle after deletion.
+fn review_aliases(path: str) -> Vec<str> needs { Git, std.sys.Fs } fails { Fault } {
+    let aliases: Vec<str> = []
+    let refs = review_git(path, ["for-each-ref", "--format=%(symref)"])?
+    for target in refs.split("\n") {
+        if target != "" { aliases.push(target.clone()) }
+    }
+    let .Ok(entries) = try std.sys.Fs.list("$path/.git") else { fail invalid_pool() }
+    for entry in entries {
+        if entry.kind == .Symlink { fail invalid_pool() }
+        if entry.kind != .File || entry.name == "HEAD" || entry.name.ends_with(".lock") { continue }
+        let root_ref = true
+        for ch in entry.name.chars() {
+            if (ch < 65 || ch > 90) && ch != 95 { root_ref = false }
+        }
+        if !root_ref { continue }
+        let text = try { std.sys.Fs.read_text("$path/.git/${entry.name}")? } catch { _ => fail invalid_pool() }
+        if text.starts_with("ref:") { aliases.push(text[4..].trim()) }
+    }
+    aliases
+}
+
+fn review_branches(r: ReviewedRoom) -> BranchReview needs { Git, std.sys.Fs } fails { Fault } {
+    let issue = review_safety(r)?
+    if issue != "" { return BranchReview { reason: issue.clone() } }
+    let path = r.path
+    let base = "refs/heads/${r.base}"
+    let upstream = "refs/remotes/${r.remote}/${r.base}"
+    let tracking = review_git(path, ["for-each-ref", "--format=%(upstream)", base.clone()])?
+    if tracking != upstream { return BranchReview { reason: "upstream_invalid" } }
+    let tip = direct_tip(path, base)?
+    let upstream_tip = direct_tip(path, upstream)?
+    if review_git(path, ["merge-base", tip.clone(), upstream_tip.clone()])? != tip { return BranchReview { reason: "base_ahead" } }
+    let head = review_git(path, ["symbolic-ref", "--no-recurse", "HEAD"])?
+    if !head.starts_with("refs/heads/") || !review_ref(head) { fail invalid_pool() }
+    let head_tip = direct_tip(path, head)?
+    let branches: Vec<LocalBranch> = []
+    let walk: Vec<str> = ["for-each-ref", "--sort=refname", "--format=%(refname):%(objectname):%(objecttype):%(symref):end", "refs/heads"]
+    let refs = review_git(path, walk)?
+    let merged = review_git(path, ["for-each-ref", "--merged", tip.clone(), "--format=%(refname)", "refs/heads"])?.split("\n")
+    for line in refs.split("\n") {
+        let f = line.split(":")
+        if f.len() != 5 || !review_ref(f[0]) || !f[0].starts_with("refs/heads/") || !full_tip(f[1]) || f[2] != "commit" || f[4] != "end" { fail invalid_pool() }
+        let reason = if f[3] != "" { "symbolic" } else if f[0] == base { "base" } else if f[0] == head { "checked_out" }
+            else if merged.contains(f[0]) { "fully_merged" } else { "unmerged" }
+        branches.push(LocalBranch { ref: f[0].clone(), tip: f[1].clone(), reason: reason.clone(), candidate: reason == "fully_merged" })
+    }
+    if review_git(path, walk)? != refs || review_git(path, ["symbolic-ref", "--no-recurse", "HEAD"])? != head { fail invalid_pool() }
+    if direct_tip(path, base)? != tip || direct_tip(path, upstream)? != upstream_tip { fail invalid_pool() }
+    BranchReview {
+        reason: "verified", base: base.clone(), base_tip: tip.clone(), upstream: upstream.clone(), upstream_tip: upstream_tip.clone(),
+        head: head.clone(), head_tip: head_tip.clone(), branches, aliases: review_aliases(path)?,
+    }
+}

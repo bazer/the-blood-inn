@@ -13,6 +13,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y clang libsqlite3-dev
+      - run: sudo apt-get update && sudo apt-get install -y clang libsqlite3-dev openssh-server openssl
       - run: make setup references
-      - run: make test
+      - run: TEST_FETCH_DEADLINE=1 make test

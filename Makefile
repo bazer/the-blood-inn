@@ -1,8 +1,9 @@
 BLOOD ?= .tools/blood/blood
 export BLOOD
+PREFIX ?= $(HOME)/.local
 .DEFAULT_GOAL := build
 .NOTPARALLEL:
-.PHONY: setup references build check verify safety compare test measure
+.PHONY: setup references build check verify safety compare cli install uninstall test measure
 
 setup:
 	./scripts/toolchain.sh
@@ -15,7 +16,7 @@ references:
 
 check: .tools/blood/blood pkg/verify/package.blood
 	$(BLOOD) check inn
-	$(CC) -std=c11 -Wall -Wextra -Werror -fsyntax-only src/platform.c
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsyntax-only src/platform.c src/terminal.c
 
 # Blood owns incremental invalidation. Invalidate the launch target before
 # starting a build so a failed compile cannot leave a stale executable.
@@ -36,7 +37,19 @@ compare: build references
 	python3 tests/compare.py inn cinch blood --histories .tools/history
 	./scripts/verify.sh .tools/history
 
-test: verify safety compare
+cli: build references
+	python3 tests/pools.py
+	python3 -m unittest discover -s tests -p 'sync*.py'
+	python3 tests/views.py
+	python3 tests/maintenance.py inn cinch
+
+install: build
+	./scripts/install.sh install "$(DESTDIR)$(PREFIX)"
+
+uninstall:
+	./scripts/install.sh uninstall "$(DESTDIR)$(PREFIX)"
+
+test: verify safety compare cli
 
 measure: .tools/blood/blood pkg/verify/package.blood
 	python3 scripts/measure.py

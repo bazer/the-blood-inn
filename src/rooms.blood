@@ -1,0 +1,101 @@
+namespace inn
+
+struct Pool {
+    root: str, uid: str, data: str, repo: str, base: str, remote: str, identity: str, sync: str,
+    name: str = "", path: str = "", marker: str = "",
+}
+
+fn room_at(p: Pool, name: str, path: str) -> Pool {
+    Pool { name: name.clone(), path: path.clone(), marker: "$path/.git/repo-pool-bend.db", ..p.clone() }
+}
+
+fn invalid_pool() -> Fault {
+    fault("invalid_pool", "Expected a private Blood test pool directly under BLOOD_INN_TEST_ROOT.")
+}
+
+fn bad_option(code: str, message: str) -> Fault {
+    Fault { code: code.clone(), message: message.clone(), status: 2 }
+}
+
+fn parent_dir(path: str) -> str {
+    std.path.parent_in(std.path.host_flavor(), path) ?? ""
+}
+
+fn contained(root: str, path: str) -> bool {
+    let parent = parent_dir(root)
+    if parent == "" || !path.starts_with("$parent/") || path == root || path.contains("/.repo-pool-bend/") || path.contains("/.git/") { return false }
+    for ch in path.chars() { if unsafe_control(ch) { return false } }
+    std.path.normalize(path) == path
+}
+
+fn public_mode(mode: str) -> str {
+    match mode {
+        "on-claim" => "on-book"
+        "ff-only" => "both"
+        _ => mode.clone()
+    }
+}
+
+fn db_mode(mode: str) -> str {
+    if mode == "on-book" { "on-claim" } else { mode.clone() }
+}
+
+fn choose_repo(repo: str) -> str needs { Registry } fails { Fault } {
+    if repo != "" {
+        if scalar(REG, "SELECT count(*) FROM repositories WHERE name=?", [repo.clone()])? != "1" {
+            fail bad_option("repo_not_found", "Unknown repository.")
+        }
+        return repo.clone()
+    }
+    let names = Registry.query(REG, "SELECT count(*),group_concat(name,', ') FROM (SELECT name FROM repositories ORDER BY name)", [])?
+    if names[0] != "1" { fail bad_option("repo_required", "Choose --repo NAME from: ${names[1]}") }
+    names[1].clone()
+}
+
+fn load_room(root: str, name: str) -> Pool needs { Registry } fails { Fault } {
+    let row = Registry.query(REG, "SELECT id,repository,base_branch,remote,remote_identity,sync_mode,path FROM settings,checkouts c JOIN repositories r ON r.name=c.repository WHERE c.name=? AND root=?", [name.clone(), root.clone()])?
+    if row.len() != 7 || !contained(root, row[6]) || !safe_name(name) || !safe_name(row[1]) || !safe_name(row[3]) ||
+        row[2] == "" || row[2].starts_with("-") || (row[5] != "none" && row[4] == "") { fail invalid_pool() }
+    room_at(Pool { root: root.clone(), data: "$root/.repo-pool-bend", uid: row[0].clone(), repo: row[1].clone(),
+        base: row[2].clone(), remote: row[3].clone(), identity: row[4].clone(), sync: public_mode(row[5]) }, name, row[6])
+}
+
+fn validate_marker(p: Pool) needs { Native, Registry } fails { Fault } {
+    if !contained(p.root, p.path) || Native.dir(p.path, 0) != 1 || Native.dir("${p.path}/.git", 0) != 1 || Native.file(p.marker) != 1 { fail invalid_pool() }
+    if Native.attached() != 1 { fail invalid_pool() }
+    if scalar(MARK, "SELECT count(*) FROM binding,location WHERE pool_id=? AND checkout=? AND root=?", [p.uid.clone(), p.name.clone(), p.root.clone()])? != "1" { fail invalid_pool() }
+}
+
+fn validate(p: Pool) needs { Native, Registry } fails { Fault } {
+    validate_marker(p)?
+    let live = load_room(p.root, p.name)?
+    if live.uid != p.uid || live.path != p.path || live.repo != p.repo || live.base != p.base || live.remote != p.remote ||
+        live.sync != p.sync || live.identity != p.identity { fail invalid_pool() }
+}
+
+fn open_marker(p: Pool, writer: bool) needs { Native, Registry } fails { Fault } {
+    if !contained(p.root, p.path) || Native.dir(p.path, 0) != 1 || Native.dir("${p.path}/.git", 0) != 1 || Native.file(p.marker) != 1 { fail invalid_pool() }
+    connect(MARK, p.marker, false)?
+    if writer {
+        begin(MARK)?
+        if Native.idle(p.marker) != 1 { fail busy() }
+    }
+    validate_marker(p)?
+}
+
+fn lock_room(p: Pool) needs { Native, Registry } fails { Fault } {
+    open_marker(p, true)?
+    validate(p)?
+}
+
+fn open_registry(root: str) -> str needs { Native, Registry, std.sys.Fs } fails { Fault } {
+    let data = "$root/.repo-pool-bend"
+    let gate = "$data/blood-id"
+    if Native.dir(root, 1) != 1 || Native.dir(data, 1) != 1 || Native.file(gate) != 1 { fail invalid_pool() }
+    let uid = try { std.sys.Fs.read_text(gate)? } catch { _ => fail invalid_pool() }
+    if uid.len() != 32 || !std.enc.is_lower_hex(uid) { fail invalid_pool() }
+    connect(REG, "$data/pool.db", false)?
+    if scalar(REG, "PRAGMA user_version", [])? != "5" ||
+        scalar(REG, "SELECT count(*) FROM settings WHERE root=? AND id=?", [root.clone(), uid.clone()])? != "1" { fail invalid_pool() }
+    uid
+}

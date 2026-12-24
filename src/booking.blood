@@ -9,24 +9,25 @@ fn pending() -> Fault {
 }
 
 @derive(std.Json)
-struct Lookup { checkout: str = "repo-0", path: str, repository: str, branch: str, base: str = "main", state: str = "claimed" }
+struct Lookup { checkout: str, path: str, repository: str, branch: str, base: str, state: str = "claimed" }
 
 @derive(std.Json)
-struct Returned { checkout: str = "repo-0", path: str, status: str = "free", branch: str = "main", head: str }
+struct Returned { checkout: str, path: str, status: str = "free", branch: str, head: str }
 
-fn blocked(work: Work, releasing: bool) -> Fault {
+fn blocked(p: Pool, work: Work, releasing: bool) -> Fault {
     let code = if releasing { "release_blocked" } else { "claim_blocked" }
+    let name = std.json.encode(p.name)
     let reason = std.json.encode(work.error)
     Fault {
         code, message: "Reservation retained. Check Git and run git blood retry.", status: 4,
-        details: ",\"details\":{\"reason\":$reason,\"checkout\":\"repo-0\",\"reservation_active\":true}",
+        details: ",\"details\":{\"reason\":$reason,\"checkout\":$name,\"reservation_active\":true}",
     }
 }
 
 // Git runs with the room marker held but outside the registry transaction.
 // Re-read both records under a new writer before accepting any result.
 fn finish(p: Pool, expected: Binding, releasing: bool) -> str needs { Native, Registry, Git, std.sys.Clock } fails { Fault } {
-    let work = perform(p.path, p.marker, releasing) ?? Work { error: "git_error" }
+    let work = sync_work(p, releasing, expected) ?? Work { error: "git_error" }
     begin(REG)?
     validate(p)?
     let live = snapshot(p, expected.session)?
@@ -35,10 +36,10 @@ fn finish(p: Pool, expected: Binding, releasing: bool) -> str needs { Native, Re
     let result = complete(live.room, saved, expected, releasing, work.error == "", now)
     persist(p, result.decision, expected.lease, work, now)?
     let output = if result.binding.is_none() {
-        std.json.encode(Returned { path: p.path.clone(), head: work.head.clone() })
+        std.json.encode(Returned { checkout: p.name.clone(), branch: p.base.clone(), path: p.path.clone(), head: work.head.clone() })
     } else { booking_json(p, false, "")? }
     commit(REG)?
-    if work.error != "" { fail blocked(work, releasing) }
+    if work.error != "" { fail blocked(p, work, releasing) }
     output
 }
 
@@ -47,7 +48,7 @@ fn start_work(p: Pool, d: Decision, now: u64) -> Binding needs { Registry } fail
     let lease = d.next.lease
     persist(p, d, lease, Work {}, now)?
     commit(REG)?
-    Binding { pool: p.uid.clone(), session: lease.owner.clone(), room: "repo-0", lease: lease.clone() }
+    Binding { pool: p.uid.clone(), session: lease.owner.clone(), room: p.name.clone(), lease: lease.clone() }
 }
 
 fn book(req: Request, p: Pool, s: Snapshot, ready: bool) -> str
@@ -68,15 +69,61 @@ fn book(req: Request, p: Pool, s: Snapshot, ready: bool) -> str
     finish(p, binding, false)?
 }
 
+// Iterate by name, never by a mutable offset. Keep only the selected marker
+// across Git. Another process can book a different room during a fetch.
+fn claim_available(req: Request) -> str needs { Native, Registry, Git, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let repo = choose_repo(req.repo)?
+    let after = ""
+    let failure = no_room()
+    loop {
+        let row = Registry.query(REG, "SELECT name FROM checkouts WHERE repository=? AND name>? AND NOT EXISTS(SELECT 1 FROM leases WHERE checkout=name) ORDER BY name LIMIT 1", [repo.clone(), after.clone()])?
+        if row.is_empty() { break }
+        after = row[0].clone()
+        let p = load_room(req.root, after)?
+        match try lock_room(p) {
+            .Err(e) => {
+                Native.close_slot(MARK)
+                if e.code != "busy" { failure = e.clone() }
+                continue
+            }
+            .Ok(_) => {}
+        }
+        let issue = sync_ready(p) ?? "git_error"
+        if issue != "" {
+            Native.close_slot(MARK)
+            continue
+        }
+        begin(REG)?
+        validate(p)?
+        let s = snapshot(p, req.session)?
+        if s.room.phase == Phase.Free { return book(req, p, s, true)? }
+        exec_sql(REG, "ROLLBACK", [])?
+        Native.close_slot(MARK)
+    }
+    fail failure
+}
+
 fn booking_command(req: Request) -> str
-    needs { Native, Registry, Git, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault } {
-    let p = open_pool(req)?
-    // No Git process may hold up a registry writer.
-    let issue = if req.verb == "book" || req.verb == "retry" {
-        inspect_room(p.path, false) ?? "git_error"
-    } else { "" }
+    needs { Native, Registry, Git, std.sys.Clock, std.sys.Random } fails { Fault } {
+    if req.verb != "room" {
+        let key = digest(req.session)
+        connect(SESSION, "${req.root}/.repo-pool-bend/session-$key.db", true)?
+        begin(SESSION)?
+    }
+    let slot = Registry.query(REG, "SELECT checkout FROM sessions WHERE session=?", [req.session.clone()])?
+    if slot.is_empty() {
+        if scalar(REG, "SELECT count(*) FROM leases WHERE owner=?", [req.session.clone()])? != "0" { fail stale() }
+        if req.verb == "book" { return claim_available(req)? }
+        fail fault("no_session", "No booking for this session. Check the pool and --session or run git blood book.")
+    }
+    let p = load_room(req.root, slot[0])?
+    open_marker(p, req.verb != "room")?
+    let issue = if req.verb == "retry" { sync_ready(p) ?? "git_error" } else { "" }
     let ready = issue == ""
     let current = if req.verb == "resume" || req.verb == "room" { branch(p.path) ?? "" } else { "" }
+    if req.verb == "room" && p.identity != "" && (remote_identity(p.path, p.remote) ?? "") != p.identity {
+        fail Fault { code: "remote_changed", message: "Restore the registered fetch source before using the room.", status: 4 }
+    }
     if req.verb == "room" { exec_sql(REG, "BEGIN", [])? } else { begin(REG)? }
     validate(p)?
     let s = snapshot(p, req.session)?
@@ -85,7 +132,7 @@ fn booking_command(req: Request) -> str
     if req.verb == "room" {
         if s.room.phase != Phase.Claimed { fail pending() }
         if req.path_only { return p.path.clone() }
-        return std.json.encode(Lookup { path: p.path.clone(), repository: p.repo.clone(), branch: current.clone() })
+        return std.json.encode(Lookup { checkout: p.name.clone(), base: p.base.clone(), path: p.path.clone(), repository: p.repo.clone(), branch: current.clone() })
     }
     let command = match req.verb {
         "leave" => Command.Leave
@@ -101,7 +148,7 @@ fn booking_command(req: Request) -> str
         .Return | .RecoverRelease => Action.Release
         .RecoverClaim => {
             if !ready {
-                let err = blocked(Work { error: issue.clone() }, false)
+                let err = blocked(p, Work { error: issue.clone() }, false)
                 fail Fault { code: "not_ready", ..err }
             }
             Action.Resume { ready }

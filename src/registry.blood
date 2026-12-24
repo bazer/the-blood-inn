@@ -13,7 +13,7 @@ fn number(text: str) -> u64 fails { Fault } {
 // Caller holds a registry snapshot. Never reconstruct the credentials from
 // the current occupant if the session record is absent or out of date.
 fn snapshot(p: Pool, session: str) -> Snapshot needs { Registry } fails { Fault } {
-    let lease = Registry.query(REG, "SELECT state,operation,reservation_id,owner,token,task,claimed_at,updated_at FROM leases WHERE checkout='repo-0'", [])?
+    let lease = Registry.query(REG, "SELECT state,operation,reservation_id,owner,token,task,claimed_at,updated_at FROM leases WHERE checkout=?", [p.name.clone()])?
     let room = free_room()
     if lease.len() == 8 {
         let .Some(phase) = decode_phase(lease[0], lease[1]) else { fail storage_error() }
@@ -27,7 +27,7 @@ fn snapshot(p: Pool, session: str) -> Snapshot needs { Registry } fails { Fault 
         if room.phase != Phase.Free && room.lease.owner == session { fail stale() }
         return Snapshot { room, saved: .None }
     }
-    if slot.len() != 7 || slot[0] != p.uid || slot[1] != p.root || slot[2] != p.repo || slot[3] != "repo-0" || slot[5] != session { fail stale() }
+    if slot.len() != 7 || slot[0] != p.uid || slot[1] != p.root || slot[2] != p.repo || slot[3] != p.name || slot[5] != session { fail stale() }
     let saved = Binding {
         pool: slot[0].clone(), session: session.clone(), room: slot[3].clone(),
         lease: Lease { id: slot[4].clone(), owner: slot[5].clone(), token: slot[6].clone(), task: room.lease.task.clone() },
@@ -49,38 +49,38 @@ fn kind(event: Event) -> str fails { Fault } {
     }
 }
 
-fn write_event(d: Decision, lease: Lease, work: Work, now: u64) needs { Registry } fails { Fault } {
+fn write_event(name: str, d: Decision, lease: Lease, work: Work, now: u64) needs { Registry } fails { Fault } {
     let op = if d.event == Event.Released { "release" } else { operation(d.next.phase) }
-    exec_sql(REG, "INSERT INTO events(at,kind,checkout,reservation_id,owner,task,operation,error,head) VALUES(?,?,'repo-0',?,?,?,?,?,?)",
-        ["$now", kind(d.event)?, lease.id.clone(), lease.owner.clone(), lease.task.clone(), op, work.error.clone(), work.head.clone()])?
+    exec_sql(REG, "INSERT INTO events(at,kind,checkout,reservation_id,owner,task,operation,error,head) VALUES(?,?,?,?,?,?,?,?,?)",
+        ["$now", kind(d.event)?, name.clone(), lease.id.clone(), lease.owner.clone(), lease.task.clone(), op, work.error.clone(), work.head.clone()])?
 }
 
 fn persist(p: Pool, d: Decision, lease: Lease, work: Work, now: u64) needs { Registry } fails { Fault } {
     if d.reason != Reason.Ok { fail stale() }
     match d.event {
         .ClaimStarted => {
-            exec_sql(REG, "INSERT INTO leases(checkout,reservation_id,owner,token,task,claimed_at,updated_at,state,operation) VALUES('repo-0',?,?,?,?,?,?,'claiming','claim')",
-                [lease.id.clone(), lease.owner.clone(), lease.token.clone(), lease.task.clone(), "$now", "$now"])?
-            exec_sql(REG, "INSERT INTO sessions VALUES(?,?,?,?,'repo-0',?,?,?)",
-                [lease.owner.clone(), p.uid.clone(), p.root.clone(), p.repo.clone(), lease.id.clone(), lease.owner.clone(), lease.token.clone()])?
+            exec_sql(REG, "INSERT INTO leases(checkout,reservation_id,owner,token,task,claimed_at,updated_at,state,operation) VALUES(?,?,?,?,?,?,?,'claiming','claim')",
+                [p.name.clone(), lease.id.clone(), lease.owner.clone(), lease.token.clone(), lease.task.clone(), "$now", "$now"])?
+            exec_sql(REG, "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?)",
+                [lease.owner.clone(), p.uid.clone(), p.root.clone(), p.repo.clone(), p.name.clone(), lease.id.clone(), lease.owner.clone(), lease.token.clone()])?
         }
         .Released => {
             // The session row references this lease with ON DELETE CASCADE.
-            exec_sql(REG, "DELETE FROM leases WHERE checkout='repo-0' AND reservation_id=?", [lease.id.clone()])?
+            exec_sql(REG, "DELETE FROM leases WHERE checkout=? AND reservation_id=?", [p.name.clone(), lease.id.clone()])?
         }
         _ => {
-            exec_sql(REG, "UPDATE leases SET state=?,operation=?,updated_at=?,error=? WHERE checkout='repo-0' AND reservation_id=?",
-                [state_name(d.next.phase), operation(d.next.phase), "$now", work.error.clone(), lease.id.clone()])?
+            exec_sql(REG, "UPDATE leases SET state=?,operation=?,updated_at=?,error=?,pulled_at=coalesce(nullif(?,''),pulled_at) WHERE checkout=? AND reservation_id=?",
+                [state_name(d.next.phase), operation(d.next.phase), "$now", work.error.clone(), if work.pulled { "$now" } else { "" }, p.name.clone(), lease.id.clone()])?
         }
     }
     if scalar(REG, "SELECT changes()", [])? != "1" { fail storage_error() }
-    write_event(d, lease, work, now)?
+    write_event(p.name, d, lease, work, now)?
     let check = snapshot(p, lease.owner)?
     if check.room != d.next || (check.saved.is_none() != (d.event == Event.Released)) { fail storage_error() }
 }
 
 fn booking_json(p: Pool, with_branch: bool, current: str) -> str needs { Registry } fails { Fault } {
-    let data = scalar(REG, "SELECT json_object('checkout',checkout,'path',?,'reservation_id',reservation_id,'owner',owner,'task',task,'state',state,'operation',operation,'error',nullif(error,''),'pulled_at',NULL,'claimed_at',strftime('%Y-%m-%dT%H:%M:%fZ',claimed_at/1000.0,'unixepoch'),'updated_at',strftime('%Y-%m-%dT%H:%M:%fZ',updated_at/1000.0,'unixepoch')) FROM leases WHERE checkout='repo-0'", [p.path.clone()])?
+    let data = scalar(REG, "SELECT json_object('checkout',checkout,'path',?,'reservation_id',reservation_id,'owner',owner,'task',task,'state',state,'operation',operation,'error',nullif(error,''),'pulled_at',strftime('%Y-%m-%dT%H:%M:%fZ',pulled_at/1000.0,'unixepoch'),'claimed_at',strftime('%Y-%m-%dT%H:%M:%fZ',claimed_at/1000.0,'unixepoch'),'updated_at',strftime('%Y-%m-%dT%H:%M:%fZ',updated_at/1000.0,'unixepoch')) FROM leases WHERE checkout=?", [p.path.clone(), p.name.clone()])?
     if with_branch {
         return scalar(REG, "SELECT json_set(?, '$$.branch', ?)", [data.clone(), current.clone()])?
     }

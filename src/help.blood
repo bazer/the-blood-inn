@@ -1,0 +1,388 @@
+namespace inn
+
+const HELP_SUMMARY: str = r#"The Blood Inn 0.1.0-dev for private pools under BLOOD_INN_TEST_ROOT.
+Usage  git blood [--pool PATH] COMMAND [OPTIONS]
+
+Your booking
+  book "Task"     Book a clean room
+  room            Show your current room
+  resume          Resume work and refresh your booking
+  leave           Return your room
+  retry           Complete an interrupted booking or return
+
+Overview
+  status          Show room availability and current bookings
+  history         Show recent activity
+  doctor          Check pool health
+
+Administration
+  pool            View and configure the pool
+  maintenance     Inspect rooms and merged branches
+  instructions    Generate instructions for coding agents
+
+  help COMMAND    Learn about a command
+  help commands   Show all commands and options
+  --version       Show the installed version"#
+
+const HELP_INDEX: str = r#"git blood [--pool PATH] COMMAND [OPTIONS]
+Use git blood help COMMAND or git blood COMMAND -h for examples.
+  book TASK
+    Book a clean room
+    --repo NAME --session NAME --json
+  room
+    Show your current room
+    --path --session NAME --json
+  resume
+    Resume work and refresh your booking
+    --session NAME --json
+  leave
+    Return your room
+    --session NAME --json
+  retry
+    Complete an interrupted booking or return
+    --session NAME --json
+  status [ROOM]
+    Show room availability and current bookings
+    --fast --stale-minutes N --repo NAME --details --table --json --watch --interval SECONDS --width COLUMNS --color MODE
+  history [ROOM]
+    Show recent activity
+    --owner ID --limit N --before SEQUENCE --include-heartbeats --repo NAME --details --table --json --watch --interval SECONDS --width COLUMNS --color MODE
+  doctor
+    Check pool health
+    --sandbox --session NAME --probe-remote --json
+  pool
+    View and configure the pool
+    --json
+  pool create SOURCE [N]
+    Create one room or N rooms in total
+    --name NAME --time-zone IANA_ID --repo NAME --base-branch BRANCH --remote NAME --sync POLICY --json
+  pool expand to N
+    Grow a repository to N rooms in total
+    --repo NAME --source SOURCE --json
+  pool register PATH
+    Register an existing independent clone
+    --name NAME --repo NAME --base-branch BRANCH --remote NAME --sync POLICY --json
+  pool set-sync POLICY
+    Set when the repository fetches
+    --repo NAME --dry-run --json
+  pool import FILE
+    Preview a Python Repo Pool v1 JSON file
+    --root DIR --legacy-stopped --repo NAME --base-branch BRANCH --remote NAME --sync POLICY --json
+  maintenance
+    Inspect rooms and merged branches
+    --repo NAME --json
+  maintenance remove [ROOM BRANCH]
+    Review merged local branches before removal
+    --dry-run --apply --json
+  instructions
+    Generate instructions for coding agents
+    --repo NAME
+  help [COMMAND]
+    Learn about a command
+  help commands
+    Show all commands and options
+  --version
+    Show the installed version
+    --details
+  maintenance remove ROOM REF TIP [ROOM REF TIP ...] (--dry-run | --apply)"#
+
+fn topic_page(topic: str) -> str {
+    match topic {
+        "book" => r#"git blood book TASK
+
+Book a clean room
+Repeat the same task after a lost reply to get the same room.
+Choose --repo NAME when the pool has several repositories.
+Use a distinct --session NAME for each worker outside a Codex thread.
+
+  git blood book "Fix login"
+  git blood book "Fix login" --repo api
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --repo NAME           Select a repository
+  --session NAME        Override CODEX_THREAD_ID and GIT_INN_SESSION
+  --json                Print a structured result"#,
+        "room" => r#"git blood room
+
+Show your current room
+Verify the current booking without refreshing it. Choose --path or --json.
+
+  git blood room --path
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --path                Print only the verified room path
+  --session NAME        Override CODEX_THREAD_ID and GIT_INN_SESSION
+  --json                Print a structured result"#,
+        "resume" => r#"git blood resume
+
+Resume work and refresh your booking
+Use the same session in a new shell to refresh its heartbeat.
+
+  git blood resume
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --session NAME        Override CODEX_THREAD_ID and GIT_INN_SESSION
+  --json                Print a structured result"#,
+        "leave" => r#"git blood leave
+
+Return your room
+Save your work on a task branch first. Returning may switch to the base branch.
+
+  git blood leave
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --session NAME        Override CODEX_THREAD_ID and GIT_INN_SESSION
+  --json                Print a structured result"#,
+        "retry" => r#"git blood retry
+
+Complete an interrupted booking or return
+Resolve the cause and confirm the previous operation and Git have stopped.
+
+  git blood retry
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --session NAME        Override CODEX_THREAD_ID and GIT_INN_SESSION
+  --json                Print a structured result"#,
+        "status" => r#"git blood status [ROOM]
+
+Show room availability and current bookings
+A room name shows details. --fast skips Git checks. An unreserved room may be unavailable.
+
+  git blood status repo-0
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --fast                Show reservations without inspecting Git
+  --stale-minutes N     Flag inactive bookings after N minutes (default 60)
+  --repo NAME           Select a repository
+  --details             Include more detail
+  --table               Print a table even when redirected
+  --json                Print a structured result
+  --watch               Refresh the terminal view
+  --interval SECONDS    Set the watch interval (default 3)
+  --width COLUMNS       Set table width (40 to 4096)
+  --color MODE          Choose auto, always or never"#,
+        "history" => r#"git blood history [ROOM]
+
+Show recent activity
+Show 30 final events by default. --limit 0 includes all matches and is the watch default.
+
+  git blood history --limit 10
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --owner ID            Filter events by owner
+  --limit N             Show at most N events (0 for all)
+  --before SEQUENCE     Select earlier events
+  --include-heartbeats  Include booking refreshes
+  --repo NAME           Select a repository
+  --details             Include more detail
+  --table               Print a table even when redirected
+  --json                Print a structured result
+  --watch               Refresh the terminal view
+  --interval SECONDS    Set the watch interval (default 3)
+  --width COLUMNS       Set table width (40 to 4096)
+  --color MODE          Choose auto, always or never"#,
+        "doctor" => r#"git blood doctor
+
+Check pool health
+Use --sandbox to check local access. Only --probe-remote contacts a remote.
+
+  git blood doctor --sandbox
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --sandbox             Check the current environment
+  --session NAME        Override CODEX_THREAD_ID and GIT_INN_SESSION
+  --probe-remote        Probe remote access with --sandbox
+  --json                Print a structured result"#,
+        "pool" => r#"git blood pool
+
+View and configure the pool
+Show registered rooms and settings. Use status for live availability.
+
+  git blood pool
+
+Subcommands
+  pool create SOURCE [N]
+    Create one room or N rooms in total
+    --name NAME --time-zone IANA_ID --repo NAME --base-branch BRANCH --remote NAME --sync POLICY --json
+  pool expand to N
+    Grow a repository to N rooms in total
+    --repo NAME --source SOURCE --json
+  pool register PATH
+    Register an existing independent clone
+    --name NAME --repo NAME --base-branch BRANCH --remote NAME --sync POLICY --json
+  pool set-sync POLICY
+    Set when the repository fetches
+    --repo NAME --dry-run --json
+  pool import FILE
+    Preview a Python Repo Pool v1 JSON file
+    --root DIR --legacy-stopped --repo NAME --base-branch BRANCH --remote NAME --sync POLICY --json
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --json                Print a structured result"#,
+        "pool create" => r#"git blood pool create SOURCE [N]
+
+Create one room or N rooms in total
+Omit N for one room. N is the total, from 1 to 1000. Default to main, origin and on-book.
+
+  git blood pool create "/tmp/demo/server.git" 4
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --name NAME           Set the pool or room name
+  --time-zone IANA_ID   Set the pool time zone (default UTC)
+  --repo NAME           Select a repository
+  --base-branch BRANCH  Set the base branch (default main)
+  --remote NAME         Set the Git remote (default origin)
+  --sync POLICY         Choose on-book (default), both or none
+  --json                Print a structured result"#,
+        "pool register" => r#"git blood pool register PATH
+
+Register an existing independent clone
+Use --pool PATH and --repo NAME for a new pool. Add --sync none for a local-only clone.
+
+  git blood --pool "/tmp/demo/team" pool register "/tmp/demo/repo-0" --repo api
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --name NAME           Set the pool or room name
+  --repo NAME           Select a repository
+  --base-branch BRANCH  Set the base branch (default main)
+  --remote NAME         Set the Git remote (default origin)
+  --sync POLICY         Choose on-book (default), both or none
+  --json                Print a structured result"#,
+        "pool expand" => r#"git blood pool expand to N
+
+Grow a repository to N rooms in total
+With two rooms, expand to 3 adds one. A smaller target removes nothing.
+
+  git blood pool expand to 6
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --repo NAME           Select a repository
+  --source SOURCE       Supply the original clone source
+  --json                Print a structured result"#,
+        "pool import" => r#"git blood pool import FILE
+
+Preview a Python Repo Pool v1 JSON file
+Requires --root DIR and --repo NAME. Preview first. Settle all bookings and stop Python before --legacy-stopped.
+
+  git blood --pool "/tmp/demo/team" pool import "/tmp/demo/old"/repo-pool.json --root "/tmp/demo/old" --repo api
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --root DIR            Locate the original clones
+  --legacy-stopped      Confirm the old client is stopped and import
+  --repo NAME           Select a repository
+  --base-branch BRANCH  Set the base branch (default main)
+  --remote NAME         Set the Git remote (default origin)
+  --sync POLICY         Choose on-book (default), both or none
+  --json                Print a structured result"#,
+        "pool set-sync" => r#"git blood pool set-sync POLICY
+
+Set when the repository fetches
+Return all rooms first. Choose on-book, both (booking and return) or none.
+
+  git blood pool set-sync on-book --dry-run
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --repo NAME           Select a repository
+  --dry-run             Preview without applying changes
+  --json                Print a structured result"#,
+        "maintenance" => r#"git blood maintenance
+
+Inspect rooms and merged branches
+This report is read-only. Use maintenance remove to review local branches.
+
+  git blood maintenance
+
+Subcommands
+  maintenance remove [ROOM BRANCH]
+    Review merged local branches before removal
+    --dry-run --apply --json
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --repo NAME           Select a repository
+  --json                Print a structured result"#,
+        "maintenance remove" => r#"git blood maintenance remove [ROOM BRANCH]
+
+Review merged local branches before removal
+Choose by number or supply a room and branch. Enter cancels.
+Scripts must use full local refs and commit IDs from maintenance --json.
+  git blood maintenance remove ROOM REF TIP [ROOM REF TIP ...] (--dry-run | --apply)
+
+  git blood maintenance remove repo-0 fix/login
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --dry-run             Preview without applying changes
+  --apply               Remove the exact reviewed selections
+  --json                Print a structured result"#,
+        "instructions" => r#"git blood instructions
+
+Generate instructions for coding agents
+Write Markdown to standard output.
+
+  git blood instructions --repo api
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery
+  --repo NAME           Select a repository"#,
+        "help" => r#"git blood help [COMMAND]
+
+Learn about a command
+
+
+  git blood help pool create
+
+  --pool PATH           Select the pool instead of using REPO_POOL or discovery"#,
+        _ => "",
+    }
+}
+
+fn cli_usage(message: str) -> Fault {
+    Fault { code: "usage", message: message.clone(), status: 2 }
+}
+
+// Compare only ASCII command names. Never interpolate caller text in diagnostics.
+fn nearby(word: str, target: str) -> bool {
+    if word.len() > target.len() + 1 || target.len() > word.len() + 1 { return false }
+    for ch in word.chars() { if ch > 127 { return false } }
+    let i: u64 = 0
+    while i < word.len() && i < target.len() && word[i..i+1] == target[i..i+1] { i += 1 }
+    if i == word.len() || i == target.len() { return true }
+    if word.len() > target.len() { return word[i+1..] == target[i..] }
+    if target.len() > word.len() { return word[i..] == target[i+1..] }
+    word[i+1..] == target[i+1..] || (i+1 < word.len() && word[i..i+1] == target[i+1..i+2] && word[i+1..i+2] == target[i..i+1] && word[i+2..] == target[i+2..])
+}
+
+fn unknown_topic(topic: str) -> Fault {
+    for name in ["book", "room", "leave", "resume", "retry", "status", "history", "doctor", "pool", "pool create", "pool register", "pool expand", "pool import", "pool set-sync", "maintenance", "maintenance remove", "instructions", "help"] {
+        if topic != name && nearby(topic, name) { return cli_usage("Unknown command. Did you mean git blood $name?") }
+    }
+    cli_usage("Unknown command. Run git blood help commands.")
+}
+
+fn help_cli(args: Vec<str>) -> str fails { Fault } {
+    if args.contains("--version") {
+        if args.len() == 1 { return "git-blood 0.1.0-dev" }
+        if args.len() == 2 && args[0] == "--version" && args[1] == "--details" {
+            return "git-blood 0.1.0-dev (Blood 0.0.22, Linux x86-64, schema 5)"
+        }
+        fail cli_usage("Use git blood --version [--details] on its own.")
+    }
+    let topic = ""
+    let explicit = false
+    let flag = args.contains("-h") || args.contains("--help")
+    for word in args {
+        if word == "-h" || word == "--help" { continue }
+        if topic == "" && !explicit && word == "help" { explicit = true; continue }
+        if word.starts_with("-") {
+            if flag { continue }
+            if explicit { fail cli_usage("Use git blood help COMMAND.") }
+            fail cli_usage("Expected a command. Run git blood -h.")
+        }
+        if topic == "" { topic = word.clone() }
+        else if topic == "pool" || topic == "maintenance" { topic = "$topic $word" }
+        else if explicit && !flag { fail cli_usage("Use git blood help COMMAND.") }
+    }
+    if topic == "" { return HELP_SUMMARY }
+    if topic == "commands" { return HELP_INDEX }
+    let page = topic_page(topic)
+    if page == "" { fail unknown_topic(topic) }
+    page
+}

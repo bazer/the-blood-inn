@@ -1,0 +1,156 @@
+namespace inn
+
+// Parse private Python v1 exports into an isolated SQLite memory database.
+// No source field is ever used as SQL or as a public reservation ID.
+const LEGACY: i32 = 2
+
+fn invalid_import() -> Fault {
+    bad_option("invalid_import", "Expected a valid Python v1 export with leases and optional history.")
+}
+
+fn milliseconds(value: str) -> str fails { Fault } {
+    let .Ok(stamp) = try std.time.parse_rfc3339(value) else { fail invalid_import() }
+    let ms = stamp.ns / 1000000
+    "$ms"
+}
+
+fn parse_export(doc: str) needs { Native, Registry } fails { Fault } {
+    connect(LEGACY, ":memory:", true)?
+    if scalar(LEGACY, "SELECT json_valid(?)", [doc.clone()])? != "1" { fail invalid_import() }
+    exec_sql(LEGACY, "CREATE TABLE source(doc TEXT)", [])?
+    exec_sql(LEGACY, "INSERT INTO source VALUES(?)", [doc.clone()])?
+    if scalar(LEGACY, "SELECT count(*) FROM source WHERE json_type(doc,'$$.version')='integer' AND json_extract(doc,'$$.version')=1 AND json_type(doc,'$$.leases')='object' AND coalesce(json_type(doc,'$$.history'),'array')='array'", [])? != "1" ||
+        scalar(LEGACY, "SELECT count(*) FROM (SELECT parent,key FROM source,json_tree(doc) GROUP BY parent,key HAVING count(*)>1)", [])? != "0" { fail invalid_import() }
+    exec_sql(LEGACY, "CREATE TABLE rooms(name TEXT PRIMARY KEY,missing INTEGER DEFAULT 0)", [])?
+    exec_sql(LEGACY, "CREATE TABLE active AS SELECT key AS room,value AS v FROM source,json_each(doc,'$$.leases')", [])?
+    exec_sql(LEGACY, "CREATE TABLE history AS SELECT key AS seq,value AS v FROM source,json_each(doc,'$$.history')", [])?
+    for attr in ["token", "owner", "task", "state", "claimed_at", "updated_at"] {
+        if scalar(LEGACY, "SELECT count(*) FROM active WHERE json_type(v,?) IS NOT 'text' OR trim(json_extract(v,?))=''", ["$$.$attr", "$$.$attr"])? != "0" { fail invalid_import() }
+    }
+    for attr in ["id", "repo", "at", "event", "owner", "task", "reservation_id"] {
+        if scalar(LEGACY, "SELECT count(*) FROM history WHERE json_type(v,?) IS NOT 'text' OR trim(json_extract(v,?))=''", ["$$.$attr", "$$.$attr"])? != "0" { fail invalid_import() }
+    }
+    if scalar(LEGACY, "SELECT count(*)-count(DISTINCT json_extract(v,'$$.token')) FROM active", [])? != "0" ||
+        scalar(LEGACY, "SELECT count(*)-count(DISTINCT json_extract(v,'$$.id')) FROM history", [])? != "0" { fail invalid_import() }
+    let leases = number(scalar(LEGACY, "SELECT count(*) FROM active", [])?)?
+    for i in 0..leases {
+        let row = Registry.query(LEGACY, "SELECT json_extract(v,'$$.state'),json_extract(v,'$$.operation'),json_extract(v,'$$.claimed_at'),json_extract(v,'$$.updated_at') FROM active LIMIT 1 OFFSET ?", ["$i"])?
+        if decode_phase(row[0], row[1]).is_none() || row[0] == "free" { fail invalid_import() }
+        let _ = milliseconds(row[2])?
+        let _ = milliseconds(row[3])?
+    }
+    exec_sql(LEGACY, "INSERT INTO rooms(name) SELECT room FROM active UNION SELECT json_extract(v,'$$.repo') FROM history", [])?
+    let events = number(scalar(LEGACY, "SELECT count(*) FROM history", [])?)?
+    for i in 0..events {
+        let _ = milliseconds(scalar(LEGACY, "SELECT json_extract(v,'$$.at') FROM history WHERE seq=CAST(? AS INTEGER)", ["$i"])?)?
+    }
+}
+
+fn import_events(count: u64) needs { Registry, std.sys.Random } fails { Fault } {
+    exec_sql(LEGACY, "CREATE TABLE aliases(room TEXT, original TEXT, public_id TEXT, UNIQUE(room,original))", [])?
+    for i in 0..count {
+        let row = Registry.query(LEGACY, "SELECT json_extract(v,'$$.repo'),json_extract(v,'$$.reservation_id'),json_extract(v,'$$.at'),json_extract(v,'$$.event'),json_extract(v,'$$.owner'),json_extract(v,'$$.task'),json_extract(v,'$$.operation'),json_extract(v,'$$.id'),v FROM history WHERE seq=CAST(? AS INTEGER)", ["$i"])?
+        exec_sql(LEGACY, "INSERT OR IGNORE INTO aliases VALUES(?,?,?)", [row[0].clone(), row[1].clone(), id()?])?
+        let rid = scalar(LEGACY, "SELECT public_id FROM aliases WHERE room=? AND original=?", [row[0].clone(), row[1].clone()])?
+        exec_sql(REG, "INSERT INTO events(at,kind,checkout,reservation_id,owner,task,operation,source_id,source_json) VALUES(?,?,?,?,?,?,?,?,?)",
+            [milliseconds(row[2])?, row[3].clone(), row[0].clone(), rid, row[4].clone(), row[5].clone(), row[6].clone(), row[7].clone(), row[8].clone()])?
+    }
+}
+
+fn import_receipt(req: Request, hash: str) -> str needs { Registry } fails { Fault } {
+    let found = Registry.query(REG, "SELECT repository,root,checkouts,leases,events FROM imports WHERE sha256=?", [hash.clone()])?
+    if found.is_empty() { return "" }
+    if found[0] != req.repo || found[1] != req.legacy { fail bad_option("import_conflict", "This export belongs to another import.") }
+    let dry = !req.stopped
+    "{\"sha256\":\"$hash\",\"checkouts\":${found[2]},\"leases\":${found[3]},\"events\":${found[4]},\"already_imported\":true,\"dry_run\":$dry}"
+}
+
+fn legacy_import(original: Request) -> str needs { Native, Registry, Git, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fault } {
+    let req = original.clone()
+    req.source = absolute(req.source)?
+    req.legacy = absolute(req.legacy)?
+    if !contained(req.root, req.source) || !contained(req.root, req.legacy) || Native.dir(req.legacy, 0) != 1 { fail invalid_import() }
+    let .Ok(info) = try std.sys.Fs.stat(req.source) else { fail invalid_import() }
+    if info.kind != .File || info.len > 1048576 { fail invalid_import() }
+    let doc = try { std.sys.Fs.read_text(req.source)? } catch { _ => fail invalid_import() }
+    if doc.len() > 1048576 || doc.contains("\\u0000") { fail invalid_import() }
+    if (try parse_export(doc)) is .Err { fail invalid_import() }
+    let hash = digest(doc)
+    let leases = number(scalar(LEGACY, "SELECT count(*) FROM active", [])?)?
+    if leases > 0 && req.stopped { fail bad_option("legacy_reservations", "Finish all Python reservations first.") }
+    let .Ok(entries) = try std.sys.Fs.list(req.legacy) else { fail invalid_import() }
+    for entry in entries {
+        if !entry.name.starts_with("vMaster-") { continue }
+        if entry.kind == std.sys.FileKind.Symlink { fail invalid_import() }
+        if entry.kind == std.sys.FileKind.Dir { exec_sql(LEGACY, "INSERT OR IGNORE INTO rooms(name) VALUES(?)", [entry.name.clone()])? }
+    }
+    let n = number(scalar(LEGACY, "SELECT count(*) FROM rooms", [])?)?
+    let events = number(scalar(LEGACY, "SELECT count(*) FROM history", [])?)?
+    let existing = exists("${req.root}/.repo-pool-bend")
+    let uid = if existing { open_registry(req.root)? } else { "" }
+    if !existing { connect(REG, ":memory:", true)?; registry_schema()? }
+    let p = config(req, uid)?
+    let receipt = import_receipt(req, hash)?
+    if receipt != "" { return receipt }
+    if room_count(p.repo)? != 0 { fail bad_option("import_conflict", "Choose an empty destination repository.") }
+    let clones: Vec<Pool> = []
+    for i in 0..n {
+        let name = scalar(LEGACY, "SELECT name FROM rooms ORDER BY name LIMIT 1 OFFSET ?", ["$i"])?
+        let path = "${req.legacy}/$name"
+        if !safe_name(name) || !contained(p.root, path) { fail invalid_import() }
+        if scalar(REG, "SELECT count(*) FROM checkouts WHERE name=? OR path=?", [name.clone(), path.clone()])? != "0" { fail invalid_import() }
+        if !exists(path) {
+            exec_sql(LEGACY, "UPDATE rooms SET missing=1 WHERE name=?", [name.clone()])?
+            continue
+        }
+        let room = room_at(p, name, path)
+        check_clone(room)?
+        if p.sync != "none" && p.identity == "" { p.identity = remote_identity(path, p.remote)? }
+        if exists(room.marker) {
+            if !existing || Native.file("${room.marker}.blood") != 1 { fail invalid_import() }
+            open_marker(room, false)?
+            if scalar(MARK, "SELECT nonce FROM publication", [])? != digest("$uid/$hash/$name") { fail invalid_import() }
+            Native.close_slot(MARK)
+        }
+        clones.push(room)
+    }
+    if p.sync != "none" && p.identity == "" { fail bad_option("source_unbound", "No present clone has a verifiable source.") }
+    let dry = !req.stopped
+    let rooms = scalar(LEGACY, "SELECT json_group_array(name) FROM (SELECT name FROM rooms ORDER BY name)", [])?
+    let missing = scalar(LEGACY, "SELECT json_group_array(name) FROM (SELECT name FROM rooms WHERE missing ORDER BY name)", [])?
+    let active = scalar(LEGACY, "SELECT json_group_array(json_object('room',room,'state',json_extract(v,'$$.state'))) FROM (SELECT * FROM active ORDER BY room)", [])?
+    let result = "{\"sha256\":\"$hash\",\"checkouts\":$n,\"rooms\":$rooms,\"missing\":$missing,\"reservations\":$active,\"leases\":$leases,\"events\":$events,\"already_imported\":false,\"dry_run\":$dry}"
+    if dry { return result }
+    if !existing { Native.close_slot(REG); uid = initialize(req)?; p.uid = uid.clone() }
+    connect(ADMIN, "${p.data}/setup.db", true)?
+    begin(ADMIN)?
+    let replay = import_receipt(req, hash)?
+    if replay != "" { return replay }
+    require_idle(p.repo)?
+    if room_count(p.repo)? != 0 { fail stale() }
+    let final_doc = try { std.sys.Fs.read_text(req.source)? } catch { _ => fail invalid_import() }
+    if digest(final_doc) != hash { fail invalid_import() }
+    for clone in clones {
+        let room = Pool { uid: uid.clone(), identity: p.identity.clone(), ..clone.clone() }
+        check_clone(room)?
+        let nonce = digest("$uid/$hash/${room.name}")
+        if !exists(room.marker) {
+            write_marker(room, nonce)?
+            if (try std.sys.Fs.write_atomic("${room.marker}.blood", req.root)) is .Err { fail storage_error() }
+        }
+        open_marker(room, true)?
+        if scalar(MARK, "SELECT nonce FROM publication", [])? != nonce { fail invalid_import() }
+        Native.close_slot(MARK)
+    }
+    begin(REG)?
+    save_config(p)?
+    for i in 0..n {
+        let name = scalar(LEGACY, "SELECT name FROM rooms ORDER BY name LIMIT 1 OFFSET ?", ["$i"])?
+        exec_sql(REG, "INSERT INTO checkouts VALUES(?,?,?)", [name.clone(), p.repo.clone(), "${req.legacy}/$name"])?
+    }
+    import_events(events)?
+    let metadata = scalar(LEGACY, "SELECT json_remove(doc,'$$.leases','$$.history') FROM source", [])?
+    exec_sql(REG, "INSERT INTO imports VALUES(?,?,?,?,?,0,?,?)", [hash.clone(), p.repo.clone(), req.legacy.clone(), "${now_ms()}", "$n", "$events", metadata])?
+    commit(REG)?
+    result
+}

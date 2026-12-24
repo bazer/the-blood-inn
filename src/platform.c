@@ -7,6 +7,7 @@
 #include <sqlite3.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -60,8 +61,11 @@ int32_t inn_idle(const char *s, size_t n) {
 int32_t inn_attached(void) {
     for (int i = 0; i < 4; i++) {
         int moved = 0;
-        if (db[i] && (sqlite3_file_control(db[i], "main", SQLITE_FCNTL_HAS_MOVED, &moved)
-                      != SQLITE_OK || moved)) return 0;
+        if (!db[i]) continue;
+        const char *path = sqlite3_db_filename(db[i], "main");
+        if (!path || !*path) continue; // in-memory import
+        if (sqlite3_file_control(db[i], "main", SQLITE_FCNTL_HAS_MOVED, &moved)
+            != SQLITE_OK || moved) return 0;
     }
     return 1;
 }
@@ -89,14 +93,27 @@ void inn_done(void) {
     stmt = NULL;
 }
 
+// Publish a staged clone or fully initialized marker without ever replacing
+// an existing directory, symlink or another pool's marker.
+int32_t inn_publish(const char *from, size_t fn, const char *to, size_t tn) {
+    char src[PATH_MAX], dst[PATH_MAX];
+    return name(src, from, fn) && name(dst, to, tn) &&
+           !renameat2(AT_FDCWD, src, AT_FDCWD, dst, RENAME_NOREPLACE);
+}
+
+void inn_close_slot(int32_t slot) {
+    if (slot < 0 || slot >= 4) return;
+    sqlite3_close(db[slot]); // also rolls back any uncommitted transaction
+    db[slot] = NULL;
+    if (slot == 1 && probe >= 0) {
+        close(probe);
+        probe = -1;
+    }
+}
+
 void inn_close_all(void) {
     inn_done();
-    for (int i = 0; i < 4; i++) {
-        sqlite3_close(db[i]); // also rolls back any uncommitted transaction
-        db[i] = NULL;
-    }
-    if (probe >= 0) close(probe);
-    probe = -1;
+    for (int i = 0; i < 4; i++) inn_close_slot(i);
 }
 
 int32_t inn_prepare(int32_t slot, const char *s, size_t n, uint64_t count) {

@@ -1,0 +1,75 @@
+namespace inn
+
+fn transport_protocol(source: str) -> str {
+    if source.starts_with("/") || source == "" { return "file" }
+    for scheme in ["https", "http", "git", "file", "ssh"] {
+        if source.starts_with("$scheme://") { return scheme.clone() }
+    }
+    "ssh"
+}
+
+priv fn safe_address(text: str) -> bool {
+    if text == "" || text.starts_with("-") || text.contains(" ") { return false }
+    for ch in text.chars() {
+        if ch < 33 || ch > 126 { return false }
+    }
+    !text.contains("?") && !text.contains("#") && !text.contains("%") && !text.contains("\\")
+}
+
+fn transport_source(source: str) -> bool {
+    if source.starts_with("/") { return !source.contains("\n") && !source.contains("\r") }
+    if !safe_address(source) { return false }
+    if source.starts_with("file:///") { return !source.contains("@") }
+    let scheme = transport_protocol(source)
+    let prefix = "$scheme://"
+    if !source.starts_with(prefix) {
+        if source.contains("://") { return false }
+        let parts = source.split(":")
+        if parts.len() != 2 || parts[0].contains("/") || !safe_address(parts[1]) { return false }
+        let login = parts[0].split("@")
+        return login.len() <= 2 && safe_address(login[0]) && safe_address(login[login.len()-1])
+    }
+    let rest = source[prefix.len()..source.len()]
+    let slash = rest.find("/") ?? 0
+    if slash == 0 || slash + 1 == rest.len() { return false }
+    let host = rest[0..slash].clone()
+    if !safe_address(host) || host.contains("@-") { return false }
+    if host.contains("@") {
+        let parts = host.split("@")
+        return scheme == "ssh" && parts.len() == 2 && !parts[0].contains(":") && safe_address(parts[0]) && safe_address(parts[1])
+    }
+    scheme != "file"
+}
+
+fn remote_source(path: str, remote: str) -> str needs { Git } fails { Fault } {
+    let source = Git.run(["-C", path.clone(), "remote", "get-url", "--all", "--", remote.clone()], "")?
+    if source == "" || source.contains("\n") || source.contains("\r") { fail git_failure() }
+    let colon = source.find(":") ?? source.len()
+    let slash = source.find("/") ?? source.len()
+    if colon < slash { return source.clone() }
+    let raw = if source.starts_with("/") { source.clone() } else { "$path/$source" }
+    Git.run([":resolve", raw.clone()], "")?
+}
+
+priv fn source_identity(source: str) -> str {
+    // Drop URI credentials only in the authority. SSH usernames identify
+    // the remote login, and SCP addresses remain opaque.
+    if !source.starts_with("/") && !source.starts_with("ssh://") {
+        if (try source.find("://")) is .Ok(pos) {
+            let prefix = source[0..pos+3]
+            let rest = source[pos+3..source.len()]
+            let stop = rest.len()
+            for delim in ["/", "?", "#"] {
+                let at = rest.find(delim) ?? rest.len()
+                if at < stop { stop = at }
+            }
+            let parts = rest[0..stop].clone().split("@")
+            return digest("$prefix${parts[parts.len()-1]}${rest[stop..rest.len()]}")
+        }
+    }
+    digest(source)
+}
+
+fn remote_identity(path: str, remote: str) -> str needs { Git } fails { Fault } {
+    source_identity(remote_source(path, remote)?)
+}

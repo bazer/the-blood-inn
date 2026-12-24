@@ -4,7 +4,7 @@ Build a third implementation of [The Git Inn 0.8.0][inn] in [Blood][blood].
 Install a single Linux x86-64 executable, `git-blood`, invoked as `git blood`.
 Keep `git inn` and `git cinch` usable independently.
 
-[Stage 4 results and decision](docs/stage-4.md)
+[Stage 4 results and decision](docs/stage-4.md) · [Stage 5 compatibility](docs/compatibility.md)
 
 **First demo.** Alice and Bob race for the last room in separate processes.
 The winner's client dies after the booking commits and before it replies.
@@ -138,14 +138,14 @@ blocks safe writes, retain the read-only history checker as a useful result.
 
 ## 5. Complete CLI compatibility
 
-- [ ] **Pools and sync.** Add discovery, multiple repositories, registration,
+- [x] **Pools and sync.** Add discovery, multiple repositories, registration,
   expansion, policy changes, import, `on-book` and `both`. Check exact
   fast-forwards, changed remotes, timeouts, offline recovery and a slow fetch
   alongside a booking in another room. Isolate HTTP, Git and SSH tests.
-- [ ] **Inspection.** Add `status`, `history`, filters, fast mode, tables,
+- [x] **Inspection.** Add `status`, `history`, filters, fast mode, tables,
   watch mode, `doctor` and `instructions`. Test terminal restoration,
   redirection, path handling and redaction with planted credentials.
-- [ ] **Maintenance and usability.** Add previews first. Require approval
+- [x] **Maintenance and usability.** Add previews first. Require approval
   and revalidate the room, full ref, base and exact tip under lock before
   removal. Finish help, diagnostics, completions and installation tests.
 

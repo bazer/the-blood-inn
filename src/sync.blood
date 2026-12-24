@@ -1,0 +1,82 @@
+namespace inn
+
+priv fn tracking(p: Pool, s: GitSnapshot) -> GitSnapshot needs { Git } fails { Fault } {
+    let path = p.path
+    let base = "refs/heads/${p.base}"
+    let upstream = "refs/remotes/${p.remote}/${p.base}"
+    let prefix = "branch.${p.base}"
+    let bad = GitSnapshot { tracking_issue: "upstream_invalid", ..s.clone() }
+    if Git.run(["-C", path.clone(), "config", "--get-all", "$prefix.remote"], "")? != p.remote ||
+       Git.run(["-C", path.clone(), "config", "--get-all", "$prefix.merge"], "")? != base { return bad }
+    let local = Git.run(["-C", path.clone(), "rev-parse", "--verify", "$base^{commit}"], "")?
+    let tip = Git.run(["-C", path.clone(), "rev-parse", "--verify", "$upstream^{commit}"], "")?
+    // Reject symbolic destinations and unexpected fetch mappings.
+    if Git.run(["-C", path.clone(), "for-each-ref", "--format=%(refname)%09%(upstream)%09%(symref)", base.clone()], "")? != "$base\t$upstream\t" ||
+       Git.run(["-C", path.clone(), "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)", upstream.clone()], "")? != "$upstream\t$tip\t" { return bad }
+    let counts = Git.run(["-C", path.clone(), "rev-list", "--left-right", "--count", "$local...$tip"], "")?
+    let pair = counts.split("\t")
+    if pair.len() != 2 { return bad }
+    let issue = if pair[0] == "0" { "" } else { "base_ahead" }
+    GitSnapshot { tracking_issue: issue, base: local.clone(), tip: tip.clone(), ahead: pair[0].clone(), behind: pair[1].clone(), ..s.clone() }
+}
+
+priv fn observe_sync(p: Pool) -> GitSnapshot needs { Git } fails { Fault } {
+    let issue = inspect_room(p.path, true)?
+    let s = GitSnapshot { local_issue: issue.clone(), tracking_issue: "", head: "", branch: "", base: "", tip: "", ahead: "", behind: "" }
+    if issue != "" { return s }
+    s.branch = branch(p.path)?
+    s.head = git_head(p.path)?
+    if p.sync == "none" { return s }
+    if (remote_identity(p.path, p.remote) ?? "") != p.identity {
+        return GitSnapshot { tracking_issue: "remote_changed", ..s.clone() }
+    }
+    tracking(p, s) ?? GitSnapshot { tracking_issue: "upstream_invalid", ..s.clone() }
+}
+
+fn sync_ready(p: Pool) -> str needs { Git } fails { Fault } {
+    preflight(observe_sync(p)?, p.base)
+}
+
+// Do not carry a registry writer through Git. A long fetch can outlive
+// the configuration or reservation that authorized its next mutation.
+priv fn check_sync(p: Pool, releasing: bool, expected: Binding) needs { Native, Registry } fails { Fault } {
+    validate(p)?
+    let live = snapshot(p, expected.session)?
+    let .Some(saved) = live.saved else { fail stale() }
+    let pending = if releasing { Phase.Releasing } else { Phase.Claiming }
+    if saved != expected || live.room.phase != pending { fail stale() }
+}
+
+fn sync_work(p: Pool, releasing: bool, expected: Binding) -> Work needs { Native, Registry, Git } fails { Fault } {
+    let before = sync_ready(p)?
+    if before == "wrong_branch" && releasing {
+        check_sync(p, releasing, expected)?
+        if (try Git.run(["-C", p.path.clone(), "switch", "--no-guess", "--no-recurse-submodules", "--no-overwrite-ignore", "--", p.base.clone()], p.marker)) is .Err {
+            return Work { error: "switch_failed" }
+        }
+        let issue = sync_ready(p)?
+        if issue != "" { return Work { error: issue.clone() } }
+    } else if before != "" { return Work { error: before.clone() } }
+    if p.sync == "none" || (releasing && p.sync == "on-book") { return Work { head: git_head(p.path)? } }
+
+    let source = remote_source(p.path, p.remote)?
+    let refspec = "+refs/heads/${p.base}:refs/remotes/${p.remote}/${p.base}"
+    if digest(source) != p.identity || !transport_source(source) { return Work { error: "fetch_failed" } }
+    let fetch: Vec<str> = [":fetch", source.clone(), "-C", p.path.clone(), "fetch", "--no-recurse-submodules", "--no-tags",
+        "--no-prune", "--no-prune-tags", "--no-write-fetch-head", "--refmap=", "--no-auto-maintenance", "--", p.remote.clone(), refspec.clone()]
+    check_sync(p, releasing, expected)?
+    if (try Git.run(fetch, p.marker)) is .Err { return Work { error: "fetch_failed" } }
+    let fetched = observe_sync(p)?
+    let issue = preflight(fetched, p.base)
+    if issue != "" { return Work { error: issue.clone() } }
+    // Merge the observed object, then verify HEAD, base and upstream even after a no-op.
+    let merge: Vec<str> = ["-C", p.path.clone(), "-c", "submodule.recurse=false", "-c", "merge.autoStash=false", "-c",
+        "branch.${p.base}.mergeOptions=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit",
+        "--no-squash", "--no-stat", "--", fetched.tip.clone()]
+    check_sync(p, releasing, expected)?
+    if (try Git.run(merge, p.marker)) is .Err { return Work { error: "fast_forward_failed" } }
+    let after = observe_sync(p)?
+    let error = verify_sync(after, p.base, fetched.tip)
+    if error != "" { return Work { error: error.clone() } }
+    Work { head: after.head.clone(), pulled: true }
+}

@@ -1,0 +1,140 @@
+namespace inn
+
+// Only these public fields leave the query. In particular no imported
+// document, source id, credentials or command diagnostics enter the view.
+struct ViewRow {
+    json: str, key: str, room: str, repo: str, state: str, owner: str, task: str, ms: str,
+    path: str = "", stale: bool = false, note: str = "", branch_name: str = "",
+    tracking: str = "", changes: str = "", reason: str = "",
+}
+
+const EVENT_FILTER: str = " FROM events e JOIN checkouts c ON e.checkout=c.name WHERE (?1='' OR c.repository=?1) AND (?2='' OR e.checkout=?2) AND (?3='' OR e.owner=?3) AND sequence<=CAST(?4 AS INTEGER) AND (?5='true' OR kind NOT IN ('claim_started','claim_resumed','release_started')) AND (?6='true' OR kind!='heartbeat')"
+const EVENT_COLUMNS: str = "SELECT sequence,at,kind,repository,checkout,owner,task,json_object('sequence',sequence,'at',strftime('%Y-%m-%dT%H:%M:%fZ',at/1000.0,'unixepoch'),'event',kind,'repository',repository,'checkout',checkout,'reservation_id',reservation_id,'owner',owner,'task',task,'operation',operation,'id',CASE WHEN source_id IS NOT NULL THEN 'legacy-'||sequence END,'error',nullif(error,''),'head',nullif(head,''))"
+
+fn event_args(v: View) -> Vec<str> {
+    let before = number(v.before) ?? 9223372036854775808
+    [v.repo.clone(), v.room.clone(), v.owner.clone(), "${before - 1}", "${v.details}", "${v.beats}"]
+}
+
+// Seek by sequence for the next row. OFFSET is used only for the first
+// visible row of a watch page. Keep sequence numbers as integers throughout.
+fn event_rows(v: View, skip: u64, limit: u64) -> Vec<ViewRow> needs { Registry } fails { Fault } {
+    let rows: Vec<ViewRow> = []
+    let args = event_args(v)
+    args.push("$skip")
+    while limit == 0 || rows.len() < limit {
+        let r = Registry.query(REG, "$EVENT_COLUMNS$EVENT_FILTER ORDER BY sequence DESC LIMIT 1 OFFSET ?7", args)?
+        if r.is_empty() { break }
+        rows.push(ViewRow { json: r[7].clone(), key: r[0].clone(), ms: r[1].clone(), state: r[2].clone(), repo: r[3].clone(), room: r[4].clone(), owner: r[5].clone(), task: r[6].clone() })
+        let seq = number(r[0])?
+        if seq == 0 { break }
+        args[3] = "${seq - 1}"
+        args[6] = "0"
+    }
+    rows
+}
+
+fn view_inventory(root: str, v: View) -> Vec<Pool> needs { Registry } fails { Fault } {
+    let result: Vec<Pool> = []
+    let after = ""
+    loop {
+        let r = Registry.query(REG, "SELECT c.name FROM checkouts c WHERE c.name>?1 AND (?2='' OR c.name=?2) AND (?3='' OR repository=?3) ORDER BY c.name LIMIT 1", [after.clone(),v.room.clone(),v.repo.clone()])?
+        if r.is_empty() { break }
+        after = r[0].clone()
+        result.push(load_room(root,after)?)
+    }
+    if result.is_empty() && v.room != "" {
+        fail Fault { status: 2, code: "checkout_not_found", message: "Unknown checkout in the selected repository." }
+    }
+    result
+}
+
+fn view_marker(p: Pool, writer: bool) -> bool needs { Registry, Native } fails { Fault } {
+    defer Native.close_slot(MARK)
+    open_marker(p,false)?
+    if writer { probe_writer(MARK)? }
+    true
+}
+
+struct GitView {
+    branch_name: str = "", head: str = "", base: str = "", upstream: str = "", remote_head: str = "",
+    ahead: str = "", behind: str = "", changes: str = "", note: str = "",
+}
+
+fn local_view(p: Pool, details: bool) -> GitView needs { Native, Registry, Git } fails { Fault } {
+    let path = p.path
+    if !view_marker(p,false)? || Git.run(["-C",path.clone(),"rev-parse","--show-toplevel"],"")? != path {
+        return GitView { note: "unavailable" }
+    }
+    let base = "refs/heads/${p.base}"
+    let g = GitView { branch_name: branch(path) ?? "", head: git_head(path) ?? "", base: Git.run(["-C",path.clone(),"rev-parse","--verify",base.clone()],"") ?? "" }
+    if p.sync != "none" {
+        let upstream = "refs/remotes/${p.remote}/${p.base}"
+        if (remote_identity(path,p.remote) ?? "") != p.identity || p.identity == "" {
+            g.note = "remote_changed"
+        } else if (Git.run(["-C",path.clone(),"for-each-ref","--format=%(upstream)",base.clone()],"") ?? "") != upstream {
+            g.note = "upstream_invalid"
+        } else {
+            g.upstream = upstream.clone()
+            g.remote_head = Git.run(["-C",path.clone(),"rev-parse","--verify",upstream.clone()],"") ?? ""
+            let counts = (Git.run(["-C",path.clone(),"rev-list","--left-right","--count","$base...$upstream"],"") ?? "").split("\t")
+            if counts.len() == 2 {
+                g.ahead = counts[0].clone()
+                g.behind = counts[1].clone()
+                if g.ahead != "0" { g.note = if g.behind == "0" { "base_ahead" } else { "base_diverged" } }
+            } else { g.note = "upstream_invalid" }
+        }
+    }
+    let changes = Git.run(["-C",path.clone(),"--no-optional-locks","status","--porcelain=v1","--untracked-files=normal","--ignore-submodules=none"],"")?
+    if details { g.changes = changes.clone() }
+    if Git.ongoing(path)? { g.note = "git_in_progress" }
+    else if changes != "" { g.note = "dirty_checkout" }
+    else if g.branch_name == "" { g.note = "detached_head" }
+    else if g.branch_name != p.base { g.note = "wrong_branch" }
+    else if g.head == "" || g.base == "" { g.note = "unavailable" }
+    g
+}
+
+const LEASE_VIEW: str = "SELECT l.state,l.owner,l.task,l.updated_at,l.error,json_object('checkout',l.checkout,'path',c.path,'reservation_id',l.reservation_id,'owner',l.owner,'task',l.task,'state',l.state,'operation',l.operation,'error',nullif(l.error,''),'pulled_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.pulled_at/1000.0,'unixepoch'),'claimed_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.claimed_at/1000.0,'unixepoch'),'updated_at',strftime('%Y-%m-%dT%H:%M:%fZ',l.updated_at/1000.0,'unixepoch')),EXISTS(SELECT 1 FROM sessions s,settings t WHERE s.checkout=l.checkout AND s.owner=l.owner AND s.session=l.owner AND s.reservation_id=l.reservation_id AND s.token=l.token AND s.root=t.root AND s.pool_id=t.id AND s.repository=c.repository) FROM leases l JOIN checkouts c ON c.name=l.checkout WHERE l.checkout=?"
+const GIT_VIEW: str = "SELECT json_object('branch',?,'base_branch',?,'sync_mode',?,'remote',?,'head',nullif(?,''),'base_head',nullif(?,''),'base_upstream',nullif(?,''),'upstream_head',nullif(?,''),'ahead',CAST(nullif(?,'') AS INTEGER),'behind',CAST(nullif(?,'') AS INTEGER),'changes',nullif(?,''))"
+
+fn room_row(p: Pool, v: View, now: u64) -> ViewRow needs { Native, Registry, Git } fails { Fault } {
+    let r = ViewRow { json: "", key: p.name.clone(), room: p.name.clone(), repo: p.repo.clone(), path: p.path.clone(), state: "unreserved", owner: "", task: "", ms: "" }
+    let git = "{\"readiness\":\"unchecked\"}"
+    if !v.fast {
+        let g = local_view(p,v.details || v.room != "") ?? GitView { note: "unavailable" }
+        git = scalar(REG,GIT_VIEW,[g.branch_name.clone(),p.base.clone(),p.sync.clone(),p.remote.clone(),g.head.clone(),g.base.clone(),g.upstream.clone(),g.remote_head.clone(),g.ahead.clone(),g.behind.clone(),g.changes.clone()])?
+        r.note = g.note.clone()
+        r.branch_name = g.branch_name.clone()
+        r.changes = g.changes.clone()
+        r.state = if g.note == "" { "free" } else { "unavailable" }
+        if g.ahead != "" { r.tracking = " +${g.ahead}/-${g.behind}" }
+    }
+    let lease = "null"
+    let l = Registry.query(REG,LEASE_VIEW,[p.name.clone()])?
+    if !l.is_empty() {
+        r.state = l[0].clone()
+        r.owner = l[1].clone()
+        r.task = l[2].clone()
+        r.ms = l[3].clone()
+        r.reason = l[4].clone()
+        lease = l[5].clone()
+        let updated = number(r.ms)?
+        r.stale = now > updated && now - updated >= v.stale * 60000
+        if !v.fast && l[6] == "0" { r.note = "unverified_session" }
+    }
+    let note = if v.fast { "" } else { ",'note',nullif(?8,'')" }
+    let params: Vec<str> = [r.room.clone(),r.repo.clone(),r.path.clone(),r.state.clone(),lease.clone(),git.clone(),"${r.stale}"]
+    if !v.fast { params.push(r.note.clone()) }
+    r.json = scalar(REG,"SELECT json_object('checkout',?1,'repository',?2,'path',?3,'status',?4,'lease',json(?5),'git',json(?6)$note,'stale',json(?7))",params)?
+    r
+}
+
+fn room_rows(root: str, v: View) -> Vec<ViewRow> needs { Native, Registry, Git, std.sys.Clock } fails { Fault } {
+    if v.fast { exec_sql(REG,"BEGIN",[])? }
+    let rows: Vec<ViewRow> = []
+    let now = now_ms()
+    for p in view_inventory(root,v)? { rows.push(room_row(p,v,now)?) }
+    if v.fast { commit(REG)? }
+    rows
+}

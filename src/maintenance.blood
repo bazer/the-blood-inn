@@ -1,0 +1,278 @@
+namespace inn
+
+struct BranchSelection {
+    checkout: str, ref: str, tip: str, binding: str = "", comparison: str = "",
+}
+
+struct MaintenanceRequest {
+    repo: str = "", remove: bool = false, apply: bool = false, interactive: bool = false,
+    json: bool = false, named: str = "", branch_name: str = "", items: Vec<BranchSelection> = [],
+}
+
+fn review_name(s: str) -> bool {
+    if !safe_name(s) || s == "auto" { return false }
+    for ch in s.chars() { if ch < 33 || ch > 126 { return false } }
+    true
+}
+
+// Also used on Git output before building any line of the update-ref protocol.
+fn review_ref(name: str) -> bool {
+    if name.len() > 1024 || !name.starts_with("refs/") || name.ends_with(".") || name.contains("..") || name.contains("@{") { return false }
+    for ch in name.chars() {
+        if ch < 33 || ch >= 126 || ch == 94 || ch == 58 || ch == 63 || ch == 42 || ch == 91 || ch == 92 { return false }
+    }
+    for part in name.split("/") {
+        if part == "" || part.starts_with(".") || part.ends_with(".lock") { return false }
+    }
+    true
+}
+
+fn full_tip(tip: str) -> bool {
+    (tip.len() == 40 || tip.len() == 64) && std.enc.is_lower_hex(tip)
+}
+
+fn maintenance_usage(args: Vec<str>) -> MaintenanceRequest needs { std.sys.Stdio } fails { Fault } {
+    let request = MaintenanceRequest {}
+    let dry = false
+    let pos: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        match arg {
+            "--repo" if i < args.len() && request.repo == "" => {
+                if !review_name(args[i]) { fail cli_usage("Invalid repository or checkout name.") }
+                request.repo = args[i].clone()
+                i += 1
+            }
+            "--dry-run" if !dry => dry = true,
+            "--apply" if !request.apply => request.apply = true,
+            "--json" if !request.json => request.json = true,
+            _ => {
+                if arg.starts_with("-") { fail cli_usage("Unknown option. Run git blood help commands.") }
+                pos.push(arg.clone())
+            }
+        }
+    }
+    if pos.is_empty() && !request.apply && !dry { return request }
+    if pos.is_empty() || request.repo != "" { fail cli_usage("Use git blood help maintenance.") }
+    if pos[0] != "remove" { fail unknown_topic("maintenance ${pos[0]}") }
+    request.remove = true
+    if dry && request.apply { fail cli_usage("Choose exactly one of --dry-run or --apply.") }
+    if !dry && !request.apply {
+        if request.json { fail cli_usage("Scripts must supply ROOM REF TIP and --dry-run or --apply. See git blood help maintenance remove.") }
+        if pos.len() == 3 {
+            if !review_name(pos[1]) || !review_ref("refs/heads/${pos[2]}") { fail cli_usage("Invalid repository or checkout name.") }
+            request.named = pos[1].clone()
+            request.branch_name = "refs/heads/${pos[2]}"
+        } else if pos.len() != 1 { fail cli_usage("Supply ROOM BRANCH or exact selections with --dry-run or --apply.") }
+        if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { fail cli_usage("Interactive removal requires terminal input and output.") }
+        request.interactive = true
+        request.apply = true
+        return request
+    }
+    if pos.len() == 1 || (pos.len() - 1) % 3 != 0 { fail cli_usage("Specify ROOM REF TIP.") }
+    i = 1
+    let invalid = "Expected a unique room, full local branch ref and full lowercase commit ID."
+    while i < pos.len() {
+        let room = pos[i]
+        let ref = pos[i+1]
+        let tip = pos[i+2]
+        if !review_name(room) || !ref.starts_with("refs/heads/") || !review_ref(ref) || !full_tip(tip) { fail cli_usage(invalid) }
+        for earlier in request.items {
+            if room == earlier.checkout && ref == earlier.ref { fail cli_usage(invalid) }
+        }
+        request.items.push(BranchSelection { checkout: room.clone(), ref: ref.clone(), tip: tip.clone() })
+        i += 3
+    }
+    request
+}
+
+@derive(std.Json)
+struct LocalBranch { ref: str, tip: str, reason: str, candidate: bool }
+
+struct BranchReview {
+    reason: str, base: str = "", base_tip: str = "", upstream: str = "", upstream_tip: str = "",
+    head: str = "", head_tip: str = "", branches: Vec<LocalBranch> = [], aliases: Vec<str> = [],
+}
+
+struct ReviewedRoom {
+    name: str, repo: str, path: str, marker: str, base: str, remote: str, identity: str, policy: str,
+    state: str, operation: str, updated: str, stale: bool, bound: bool, binding: str = "",
+}
+
+fn reviewed_room(root: str, room: str, now: u64) -> ReviewedRoom needs { Registry } fails { Fault } {
+    let row = Registry.query(REG, "SELECT c.repository,c.path,r.base_branch,r.remote,r.remote_identity,r.sync_mode,coalesce(l.state,'unreserved'),l.operation,strftime('%Y-%m-%dT%H:%M:%fZ',l.updated_at/1000.0,'unixepoch'),coalesce(l.updated_at,0),EXISTS(SELECT 1 FROM sessions WHERE checkout=c.name) FROM checkouts c JOIN repositories r ON r.name=c.repository LEFT JOIN leases l ON l.checkout=c.name WHERE c.name=?", [room.clone()])?
+    if row.is_empty() { fail fault("checkout_not_found", "Unknown room.") }
+    let path = row[1]
+    if !contained(root, path) { fail invalid_pool() }
+    ReviewedRoom {
+        name: room.clone(), repo: row[0].clone(), path: path.clone(), marker: "$path/.git/repo-pool-bend.db",
+        base: row[2].clone(), remote: row[3].clone(), identity: row[4].clone(), policy: row[5].clone(),
+        state: row[6].clone(), operation: row[7].clone(), updated: row[8].clone(),
+        stale: row[6] != "unreserved" && now >= 3600000 && number(row[9])? <= now - 3600000, bound: row[10] == "1",
+    }
+}
+
+fn review_binding(r: ReviewedRoom) -> str needs { std.sys.Fs } fails { Fault } {
+    let files = "${file_key(r.path)?}:${file_key("${r.path}/.git")?}:${file_key(r.marker)?}"
+    let parts: Vec<str> = [files.clone(), r.path.clone(), r.repo.clone(), r.base.clone(), r.remote.clone(), r.identity.clone(), r.policy.clone()]
+    digest(std.json.encode(parts))
+}
+
+fn comparison(g: BranchReview) -> str {
+    "${g.base} ${g.base_tip} ${g.upstream} ${g.upstream_tip} ${g.head} ${g.head_tip}"
+}
+
+fn review_snapshot(root: str, r: ReviewedRoom) -> BranchReview needs { Registry, Native, Git, std.sys.Fs } fails { Fault } {
+    if r.state != "unreserved" { return BranchReview { reason: "reserved" } }
+    if r.bound { return BranchReview { reason: "binding_without_lease" } }
+    if !review_gate(r) { fail invalid_pool() }
+    let p = load_room(root, r.name)?
+    defer Native.close_slot(MARK)
+    open_marker(p, false)?
+    let g = review_branches(r)?
+    validate(p)?
+    g
+}
+
+fn lock_counts(root: str, now: u64) -> (str, str) needs { std.sys.Fs } {
+    let dir = "$root/.repo-pool-bend"
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return ("null","null") }
+    let total: u64 = 0
+    let old: u64 = 0
+    for entry in entries {
+        if entry.kind != .File || !entry.name.starts_with("session-") || !entry.name.ends_with(".db") { continue }
+        let .Ok(stat) = try std.sys.Fs.stat("$dir/${entry.name}") else { return ("null","null") }
+        total += 1
+        if stat.modified.ns < 0 || stat.modified.ns.to_u64()/1000000 + 3600000 <= now { old += 1 }
+    }
+    ("$old","$total")
+}
+
+fn nullable_review(value: str) -> str {
+    if value == "" { "null" } else { std.json.encode(value) }
+}
+
+fn room_review_json(r: ReviewedRoom, g: BranchReview) -> str {
+    let next = if g.reason == "reserved" { "Leave this reservation with its owner." }
+        else if g.reason == "verified" { "Keep protected branches. Recheck merged tips and ownership before acting." }
+        else { "Preserve all branches. Verify the room and upstream before another preview." }
+    let git = "{\"reason\":${std.json.encode(g.reason)},\"comparison_ref\":${nullable_review(g.base)},\"base_tip\":${nullable_review(g.base_tip)},\"upstream\":${nullable_review(g.upstream)},\"upstream_tip\":${nullable_review(g.upstream_tip)},\"branches\":${std.json.encode(g.branches)}}"
+    "{\"repository\":${std.json.encode(r.repo)},\"checkout\":${std.json.encode(r.name)},\"state\":${std.json.encode(r.state)},\"operation\":${nullable_review(r.operation)},\"updated_at\":${nullable_review(r.updated)},\"stale\":${std.json.encode(r.stale)},\"git\":$git,\"next\":${std.json.encode(next)}}"
+}
+
+fn preview(root: str, req: MaintenanceRequest, mut choices: Vec<BranchSelection>) -> str
+    needs { Registry, Native, Git, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Fault } {
+    let version = review_version()?
+    if req.repo != "" && scalar(REG, "SELECT count(*) FROM repositories WHERE name=?", [req.repo.clone()])? == "0" {
+        fail Fault { code: "repo_not_found", message: "Unknown repository.", status: 2 }
+    }
+    let now = now_ms()
+    let (old,total) = lock_counts(root, now)
+    let locks = "{\"scope\":\"pool\",\"total\":$total,\"old\":$old,\"threshold_minutes\":60,\"next\":\"Keep persistent session locks. Age cannot establish inactivity.\"}"
+    let screen = "Read-only maintenance preview\nPool session locks (60+ minutes / total) $old/$total"
+    let rooms: Vec<str> = []
+    let names = scalar(REG,"SELECT coalesce(group_concat(name,char(10)),'') FROM (SELECT name FROM checkouts WHERE ?='' OR repository=? ORDER BY name)",[req.repo.clone(),req.repo.clone()])?
+    for name in names.split("\n") {
+        if name == "" { continue }
+        let r = reviewed_room(root, name, now)?
+        if !review_name(name) || !review_name(r.repo) { fail invalid_pool() }
+        if req.interactive && r.state == "unreserved" && !r.bound && review_gate(r) { r.binding = review_binding(r) ?? "" }
+        let g = review_snapshot(root, r) ?? BranchReview { reason: "unavailable_or_changed" }
+        rooms.push(room_review_json(r, g))
+        screen = "$screen\n${r.repo}/$name  ${r.state}  ${g.reason} ${g.base} ${g.base_tip}"
+        for branch in g.branches {
+            screen = "$screen\n  ${branch.ref} ${branch.tip} ${branch.reason}"
+            if branch.candidate && r.binding != "" && (req.named == "" || (name == req.named && branch.ref == req.branch_name)) {
+                choices.push(BranchSelection { checkout: name.clone(), ref: branch.ref.clone(), tip: branch.tip.clone(), binding: r.binding.clone(), comparison: comparison(g) })
+            }
+        }
+    }
+    if review_version()? != version || Native.attached() != 1 { fail fault("pool_changed","Pool changed. Repeat the preview.") }
+    if !req.json && std.sys.Stdio.is_tty(1) { return screen }
+    let list = std.text.join(rooms, ",")
+    "{\"locks\":$locks,\"rooms\":[$list]}"
+}
+
+fn review_prompt(prompt: str) -> str needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out(prompt)) is .Err { return "" }
+    let bytes = std.bytes.Bytes.new()
+    if (std.sys.Stdio.read_in_max(mut bytes, 4096) ?? 0) == 0 { return "" }
+    let answer = bytes.to_str() ?? ""
+    if !answer.ends_with("\n") { return "" }
+    answer[0..answer.len()-1].clone()
+}
+
+fn selection_prompt(choices: Vec<BranchSelection>) -> Vec<BranchSelection> needs { std.sys.Stdio } {
+    let list = ""
+    for i in 0..choices.len() {
+        let c = choices[i]
+        list = "$list${i+1}  ${c.checkout}  ${c.ref[11..]}  ${c.tip}\n"
+    }
+    let answer = review_prompt("${list}Select branches by number (Enter to cancel) > ")
+    let selected: Vec<BranchSelection> = []
+    let seen: Vec<str> = []
+    for token in answer.split(" ") {
+        if token == "" { continue }
+        let n = number(token) ?? 0
+        if token != "$n" || n == 0 || n > choices.len() || seen.contains(token) { return [] }
+        seen.push(token.clone())
+        selected.push(choices[n-1].clone())
+    }
+    selected
+}
+
+fn confirmed(items: Vec<BranchSelection>) -> bool needs { std.sys.Stdio } {
+    let list = ""
+    for c in items { list = "$list${c.checkout}  ${c.ref[11..]}  ${c.tip}\n" }
+    let question = if items.len() == 1 { "Remove this local branch and its reflog?" } else { "Remove these local branches and their reflogs?" }
+    match review_prompt("$list$question [y/N] ") {
+        "y" | "Y" | "yes" | "YES" => true,
+        _ => false,
+    }
+}
+
+@derive(std.Json)
+struct RemovalOutcome { checkout: str, ref: str, tip: str, reason: str }
+
+@derive(std.Json)
+struct RemovalReport {
+    planned: Vec<RemovalOutcome> = [], removed: Vec<RemovalOutcome> = [],
+    skipped: Vec<RemovalOutcome> = [], failed: Vec<RemovalOutcome> = [],
+}
+
+fn maintenance_cli(root: str, args: Vec<str>) -> str
+    needs { Native, Registry, Git, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Fault } {
+    let req = maintenance_usage(args)?
+    if !req.remove || req.interactive {
+        let choices: Vec<BranchSelection> = []
+        let report = preview(root, req, mut choices)?
+        if !req.remove { return report }
+        if choices.is_empty() { return "No eligible branches selected. Cancelled." }
+        req.items = if req.named == "" { selection_prompt(choices) } else { choices.clone() }
+        if req.items.is_empty() { return "No eligible branches selected. Cancelled." }
+        if !confirmed(req.items) { return "Cancelled." }
+    }
+    let result = RemovalReport {}
+    let lines: Vec<str> = []
+    for item in req.items {
+        let reason = try { review_item(root, item, req.apply)? } catch {
+            err => if err.code == "busy" || err.code == "checkout_not_found" { err.code.clone() } else { "unavailable" }
+        }
+        let output = RemovalOutcome { checkout: item.checkout.clone(), ref: item.ref.clone(), tip: item.tip.clone(), reason: reason.clone() }
+        let label = "${item.ref[11..]} from ${item.checkout}"
+        match reason {
+            "planned" => { result.planned.push(output); lines.push("Planned $label.") }
+            "removed" => { result.removed.push(output); lines.push("Removed $label.") }
+            "failed" => { result.failed.push(output); lines.push("Failed $label.") }
+            _ => { result.skipped.push(output); lines.push("Skipped $label ($reason).") }
+        }
+    }
+    let text = if req.interactive { std.text.join(lines, "\n") } else { std.json.encode(result) }
+    if !result.failed.is_empty() {
+        let _ = try std.sys.Stdio.write_out("$text\n")
+        fail Fault { code: "", message: "", status: 4 }
+    }
+    text
+}
