@@ -256,7 +256,7 @@ priv fn commands() -> [Command; 3] {
 }
 
 test "domain_no_second_search" {
-    for p in phases() {
+    for p in [Phase.Free, Phase.Claiming, Phase.Claimed, Phase.Releasing, Phase.BlockedClaim, Phase.BlockedRelease] {
         for allowed in [true, false] {
             for identical in [true, false] {
                 assert repeat_booking(allowed, identical, p) != Booking.Search

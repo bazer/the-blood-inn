@@ -14,6 +14,11 @@ synchronization, history, diagnostics and reviewed branch removal.
 and switching clients during a booking. [Stage 7](docs/stage-7.md) compares
 all three clients using the 0.1.0 release candidate.
 
+[Stage 8](docs/phase-codec.md) tests the stored phase format and
+[Blood's type and contract checks](docs/probes.md). [Stage 9](docs/refinement.md)
+compares the real reservation functions with an independent finite model
+and checks [whether a saved booking can search again](docs/saved-booking.md).
+
 **Use trusted, disposable fixtures only.** Keep each real pool under a
 single manager. Back up older fixtures offline before inspection. Even
 `git blood status` can upgrade a recognized registry to schema 5.
@@ -113,7 +118,8 @@ gets human-readable summaries and tables by default.
 
 | Target | Evidence |
 | --- | --- |
-| `make verify` | [43 domain properties](VERIFICATION.md), generated lists, simulated failures, [two finite graphs and recorded histories](docs/models.md) |
+| `make verify` | [43 domain properties](VERIFICATION.md), generated lists, simulated failures, [graphs and recorded histories](docs/models.md), [codec](docs/phase-codec.md) and [domain refinement](docs/refinement.md) |
+| `make formal` | `make verify` plus [compiler probes](docs/probes.md), the [caller check](docs/saved-booking.md) and [deliberate faults](docs/refinement.md#what-breaks) |
 | `make safety` | Write failures, stale bindings and completions, Git state, held locks, concurrent requests and pool isolation |
 | `make compare` | [The three clients](docs/recovery.md) in independent pools, lost replies, eight interruption points per client, surviving children and newly captured histories |
 | `make cli` | Multi-room selection, concurrent setup, Python import, isolated transports, terminal views, approval and installation |

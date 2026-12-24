@@ -1,0 +1,64 @@
+namespace inn
+
+// One row per stored phase. Free is represented by the absence of a row.
+priv struct WirePhase { phase: Phase, state: str, op: str }
+
+priv fn stored_phases() -> [WirePhase; 5] {
+    [
+        WirePhase { phase: .Claiming, state: "claiming", op: "claim" },
+        WirePhase { phase: .Claimed, state: "claimed", op: "" },
+        WirePhase { phase: .Releasing, state: "releasing", op: "release" },
+        WirePhase { phase: .BlockedClaim, state: "blocked", op: "claim" },
+        WirePhase { phase: .BlockedRelease, state: "blocked", op: "release" },
+    ]
+}
+
+// Keep this exhaustive so adding a phase forces a format review.
+priv fn wire_index(p: Phase) -> u64 {
+    match p {
+        .Claiming => 0,
+        .Claimed => 1,
+        .Releasing => 2,
+        .BlockedClaim => 3,
+        .BlockedRelease => 4,
+        .Free => 5,
+    }
+}
+
+test "codec_encoding" {
+    let rows = stored_phases()
+    for i in 0..rows.len() {
+        let row = rows[i]
+        assert wire_index(row.phase) == i
+        assert state_name(row.phase) == row.state
+        assert operation(row.phase) == row.op
+    }
+    assert wire_index(Phase.Free) == rows.len()
+    assert state_name(Phase.Free) == "free"
+    assert operation(Phase.Free) == ""
+}
+
+test "codec_decoding" {
+    // All 15 combinations from the declared storage vocabulary and Free.
+    let rows = stored_phases()
+    for state in ["claiming", "claimed", "releasing", "blocked", "free"] {
+        for op in ["claim", "release", ""] {
+            let expected: Option<Phase> = .None
+            if state == "free" && op == "" { expected = .Some(Phase.Free) }
+            for row in rows {
+                if row.state == state && row.op == op {
+                    assert expected.is_none()
+                    expected = .Some(row.phase)
+                }
+            }
+            assert decode_phase(state, op) == expected
+        }
+    }
+}
+
+test "codec_roundtrip" {
+    for row in stored_phases() {
+        assert decode_phase(state_name(row.phase), operation(row.phase)) == Option.Some(row.phase)
+    }
+    assert decode_phase(state_name(Phase.Free), operation(Phase.Free)) == Option.Some(Phase.Free)
+}

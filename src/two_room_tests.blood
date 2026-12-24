@@ -1,0 +1,67 @@
+namespace inn
+
+// Enumerate all consistent assignments of two ready rooms to two sessions.
+// Each state starts with independent stored bindings and live leases.
+priv fn pair_binding(owner: str, name: str) -> Binding {
+    let lease = Lease { id: "lease-$name", owner: owner.clone(), token: "same", task: "work" }
+    Binding { pool: "pool", session: owner.clone(), room: name.clone(), lease }
+}
+
+priv fn pair_room(owner: str, name: str) -> Room {
+    if owner == "" { return free_room() }
+    Room { phase: .Claimed, lease: pair_binding(owner, name).lease, started: 1, updated: 2 }
+}
+
+test "two_room_decisions" {
+    let layouts: u64 = 0
+    let replays: u64 = 0
+    let claims: u64 = 0
+    for first in ["", "alice", "bob"] {
+        for second in ["", "alice", "bob"] {
+            if first != "" && first == second { continue }
+            layouts += 1
+            let a = pair_room(first, "a")
+            let b = pair_room(second, "b")
+            for who in ["alice", "bob"] {
+                if who == first || who == second {
+                    let name = if who == first { "a" } else { "b" }
+                    let live = if who == first { a.clone() } else { b.clone() }
+                    let slot = pair_binding(who, name)
+                    // Even when a lower-ranked room is free, reuse the saved room.
+                    assert booking(.Some(slot.clone()), live, "pool", who, "work", true) == Booking.Reuse
+                    assert plan(slot, live, "pool", who, .Leave) == Plan.Return
+                    let d = act(live, slot.lease, .Release, 3)
+                    assert d.event == Event.ReleaseStarted
+                    let done = complete(d.next, slot, slot, true, true, 4)
+                    assert done.decision.next == free_room() && done.binding.is_none()
+                    assert done.decision.event == Event.Released
+                    replays += 1
+                } else {
+                    assert booking(.None, free_room(), "pool", who, "work", true) == Booking.Search
+                    let name = if first == "" { "a" } else { "b" }
+                    let other = if name == "a" { "b" } else { "a" }
+                    let slot = pair_binding(who, name)
+                    let choices = [
+                        Candidate { name: "a", room: a.clone(), ready: true },
+                        Candidate { name: "b", room: b.clone(), ready: true },
+                    ]
+                    let selected = select_room(choices, slot.lease, 1)
+                    let .Selected { name: actual, decision } = selected else { assert false; return }
+                    assert actual == name && decision.event == Event.ClaimStarted
+                    // Isolate room identity. Everything else, even the ID, matches.
+                    let wrong = Binding { room: other, ..slot.clone() }
+                    let stale = complete(decision.next, slot, wrong, false, true, 2)
+                    if stale.decision.reason != Reason.NotOwner || stale.decision.event != Event.None {
+                        std.test.fail_msg("accepted completion from the other room")
+                    }
+                    assert stale.decision.next == decision.next && stale.binding == Option.Some(slot.clone())
+                    let done = complete(decision.next, slot, slot, false, true, 2)
+                    assert done.decision.next == pair_room(who, name)
+                    assert done.decision.event == Event.ClaimFinished && done.binding == Option.Some(slot)
+                    claims += 1
+                }
+            }
+        }
+    }
+    assert layouts == 7 && replays == 8 && claims == 6
+}

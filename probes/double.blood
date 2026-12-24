@@ -1,0 +1,7 @@
+namespace probe
+
+pub fn main() {
+    let pending = Pending { id: 1 }
+    let _ = complete(move pending)
+    let _ = complete(move pending)
+}

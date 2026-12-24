@@ -1,0 +1,8 @@
+namespace probe
+
+pub fn main() -> u8 {
+    let a = Pending { id: 1 }
+    let .Held { lease, phase: .Claimed } = complete(move a) else { return 1 }
+    let b = Pending { id: 2 }
+    if abort(move b) is .Free && lease.id == 1 { 0 } else { 2 }
+}

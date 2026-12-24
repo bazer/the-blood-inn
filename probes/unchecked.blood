@@ -1,0 +1,7 @@
+namespace probe
+
+fn unchecked(n: u64) -> Count { n }
+
+pub fn main() {
+    let _ = unchecked(1001)
+}

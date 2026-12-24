@@ -59,7 +59,13 @@ handoff: build references
 
 storage: schema handoff
 
-test: verify safety compare cli storage
+.PHONY: formal
+formal: verify
+	python3 scripts/probes.py
+	python3 scripts/booking_check.py
+	python3 scripts/mutations.py
+
+test: formal safety compare cli storage
 
 measure: .tools/blood/blood pkg/verify/package.blood
 	python3 scripts/measure.py

@@ -1,0 +1,17 @@
+namespace probe
+
+struct Lease { id: u64 }
+enum HeldPhase { Claiming, Claimed, Releasing, BlockedClaim, BlockedRelease }
+enum Room { Free, Held { lease: Lease, phase: HeldPhase } }
+
+linear struct Pending { id: u64 }
+
+fn complete(move pending: Pending) -> Room {
+    let Pending { id } = move pending
+    .Held { lease: Lease { id }, phase: .Claimed }
+}
+
+fn abort(move pending: Pending) -> Room {
+    let Pending { id: _ } = move pending
+    .Free
+}

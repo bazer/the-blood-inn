@@ -8,14 +8,14 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = ("Blood application", "Native adapters", "Models", "General proofs",
           "Tests", "Tooling", "Completions")
-MODELS = {"src/models_tests.blood", "src/history_tests.blood"}
+MODELS = {"src/models_tests.blood", "src/history_tests.blood", "src/refinement_tests.blood"}
 SUFFIXES = {".blood", ".c", ".h", ".py", ".sh", ".bash", ".zsh", ".fish"}
 
 
 def sources(root):
     yield Path("Makefile")
     yield Path("workspace.blood")
-    for folder in ("src", "tests", "scripts", "benchmarks", "completions"):
+    for folder in ("src", "tests", "scripts", "benchmarks", "completions", "probes"):
         for path in sorted((root / folder).rglob("*")):
             if path.suffix in SUFFIXES and path.is_file() and not path.is_symlink():
                 relative = path.relative_to(root)
@@ -30,7 +30,7 @@ def classify(path, lines):
             if line.startswith('test "'):
                 return {"Models": i, "Tests": len(lines) - i}
         raise ValueError(f"No test boundary in {path}")
-    if ("tests" in path.parts or path.name.startswith("test_")
+    if ("tests" in path.parts or path.parts[0] == "probes" or path.name.startswith("test_")
             or path.stem.endswith(("_test", "_tests"))):
         group = "Tests"
     elif path.parts[0] == "completions":

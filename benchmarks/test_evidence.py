@@ -14,6 +14,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(set(files["src/domain.blood"]), {"Blood application"})
         self.assertEqual(set(files["src/platform.c"]), {"Native adapters"})
         self.assertEqual(set(files["tests/pause.c"]), {"Tests"})
+        self.assertEqual(set(files["probes/double.blood"]), {"Tests"})
         self.assertEqual(set(files["benchmarks/test_evidence.py"]), {"Tests"})
         self.assertEqual(set(files["benchmarks/evidence.py"]), {"Tooling"})
         for model in evidence.MODELS:
