@@ -127,7 +127,15 @@ def workspace(path, name):
 def check(src, program, verdict, controls=False):
     (src / "program.blood").write_text(program)
     (src / "theorem.blood").write_text(
-        f'namespace proof\n\ntest "certificate" {{ assert prove() == Verdict.{verdict} }}\n'
+        f"""namespace proof
+
+test "certificate" {{
+    let actual = prove()
+    let expected = Verdict.{verdict}
+    if actual == expected {{ assert true }}
+    else {{ std.test.fail_msg("expected $expected, got $actual") }}
+}}
+"""
     )
     expected = {"proof.certificate"}
     if controls:

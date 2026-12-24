@@ -20,7 +20,7 @@ pub enum Rule { InductOnTail, ReturnInvalid, ReturnHead }
 @derive(Copy)
 pub struct Clause { head: Head, rule: Rule }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Show)
 pub enum Verdict { Proved, BadBase, MissingCase, DuplicateCase, BadRule, BadDecision, BadStep }
 
 priv fn classify(phase: Phase, ready: bool, blank: Blank) -> Head {
