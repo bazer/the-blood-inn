@@ -1,0 +1,46 @@
+{
+  "client": "cinch",
+  "commit": "ad61712c839fdf3dc886b7bfdce4e9942d33560c",
+  "samples": {
+    "Help / Check": {
+      "ms": 16252.906479,
+      "rss_kib": 400912
+    },
+    "Help / Fast suite": {
+      "ms": 20620.521221,
+      "rss_kib": 439848
+    },
+    "Domain body / Check": {
+      "ms": 16944.713056,
+      "rss_kib": 434572
+    },
+    "Domain body / Fast suite": {
+      "ms": 20341.101598,
+      "rss_kib": 436524
+    },
+    "Domain body / One test": {
+      "ms": 20560.604228,
+      "rss_kib": 439584
+    },
+    "Signature / Check": {
+      "ms": 17216.252412,
+      "rss_kib": 435080
+    },
+    "Signature / Fast suite": {
+      "ms": 20662.368594,
+      "rss_kib": 438240
+    },
+    "Signature / One test": {
+      "ms": 20693.986524,
+      "rss_kib": 440064
+    },
+    "Type error": {
+      "ms": 8217.31962,
+      "rss_kib": 330616
+    },
+    "Repair": {
+      "ms": 17296.914075,
+      "rss_kib": 434836
+    }
+  }
+}

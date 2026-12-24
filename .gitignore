@@ -5,3 +5,4 @@ bin/
 pkg/verify/
 __pycache__/
 src/observed_tests.blood
+/dist/

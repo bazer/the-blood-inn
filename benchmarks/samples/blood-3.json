@@ -1,0 +1,98 @@
+{
+  "metadata": {
+    "tools": {
+      "blood": "blood 0.0.22 (#22a8a91f, store vintage #97d9c993)",
+      "clang": "Debian clang version 21.1.8 (16)",
+      "cc": "cc (Debian 16.2.0-9) 16.2.0",
+      "ld": "GNU ld (GNU Binutils for Debian) 2.47.50.20261212",
+      "make": "GNU Make 4.4.1",
+      "install": "install (GNU coreutils) 9.12",
+      "python3": "Python 3.14.11"
+    },
+    "source_sha256": "f4903c086985385be2379b462923bf0a517047bc102b897bc1f8e1c35265929b",
+    "profile": "--dev"
+  },
+  "rounds": [
+    {
+      "round": 3,
+      "samples": {
+        "Cold": {
+          "ms": 3892.212779,
+          "rss_kib": 779092,
+          "bytes": 3163640
+        },
+        "Warm": {
+          "ms": 620.577089,
+          "rss_kib": 136528,
+          "bytes": 3163640
+        },
+        "Repeat": {
+          "ms": 23.776853,
+          "rss_kib": 30708,
+          "bytes": 3163640
+        },
+        "Install": {
+          "ms": 29.478206,
+          "rss_kib": 25268,
+          "bytes": 3163640
+        },
+        "Help / Check": {
+          "ms": 574.862933,
+          "rss_kib": 289552
+        },
+        "Help / One test": {
+          "ms": 6379.215896,
+          "rss_kib": 1134680
+        },
+        "Help / Build": {
+          "ms": 1797.556755,
+          "rss_kib": 376000
+        },
+        "Help / Fast suite": {
+          "ms": 6724.169324,
+          "rss_kib": 1107340
+        },
+        "Domain body / Check": {
+          "ms": 153.074494,
+          "rss_kib": 62524
+        },
+        "Domain body / One test": {
+          "ms": 5929.259526,
+          "rss_kib": 998880
+        },
+        "Domain body / Build": {
+          "ms": 1160.177081,
+          "rss_kib": 222192
+        },
+        "Domain body / Fast suite": {
+          "ms": 6329.288904,
+          "rss_kib": 1002256
+        },
+        "Signature / Check": {
+          "ms": 193.070857,
+          "rss_kib": 70416
+        },
+        "Signature / One test": {
+          "ms": 6037.786637,
+          "rss_kib": 966752
+        },
+        "Signature / Build": {
+          "ms": 1482.831962,
+          "rss_kib": 318084
+        },
+        "Signature / Fast suite": {
+          "ms": 6522.993898,
+          "rss_kib": 984680
+        },
+        "Type error": {
+          "ms": 156.186659,
+          "rss_kib": 83376
+        },
+        "Repair": {
+          "ms": 1521.349859,
+          "rss_kib": 374468
+        }
+      }
+    }
+  ]
+}

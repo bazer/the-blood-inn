@@ -1,0 +1,46 @@
+{
+  "client": "inn",
+  "commit": "831357f7cad778ad6e586af0617261400cd78b6c",
+  "samples": {
+    "Help / Check": {
+      "ms": 3850.854395,
+      "rss_kib": 1376104
+    },
+    "Help / Fast suite": {
+      "ms": 149.746998,
+      "rss_kib": 92740
+    },
+    "Domain body / Check": {
+      "ms": 121.704548,
+      "rss_kib": 87448
+    },
+    "Domain body / Fast suite": {
+      "ms": 148.575803,
+      "rss_kib": 88188
+    },
+    "Domain body / One test": {
+      "ms": 158.866482,
+      "rss_kib": 87032
+    },
+    "Signature / Check": {
+      "ms": 127.981206,
+      "rss_kib": 81960
+    },
+    "Signature / Fast suite": {
+      "ms": 171.178365,
+      "rss_kib": 94296
+    },
+    "Signature / One test": {
+      "ms": 146.451497,
+      "rss_kib": 92208
+    },
+    "Type error": {
+      "ms": 127.753804,
+      "rss_kib": 81080
+    },
+    "Repair": {
+      "ms": 136.945068,
+      "rss_kib": 87104
+    }
+  }
+}

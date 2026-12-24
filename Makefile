@@ -63,3 +63,23 @@ test: verify safety compare cli storage
 
 measure: .tools/blood/blood pkg/verify/package.blood
 	python3 scripts/measure.py
+
+.PHONY: benchmark-tools benchmark-report benchmark-check candidate test-candidate
+benchmark-tools:
+	./benchmarks/setup.sh
+
+benchmark-report:
+	python3 benchmarks/report.py
+
+benchmark-check:
+	python3 -m unittest discover -s benchmarks -p 'test_*.py'
+	python3 tests/runtime_benchmark.py
+	python3 benchmarks/report.py --check
+
+candidate: build
+	python3 scripts/candidate.py
+
+test-candidate: candidate references
+	python3 tests/candidate.py
+
+test: benchmark-check test-candidate

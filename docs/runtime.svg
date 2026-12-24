@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="624" viewBox="0 0 1000 624" role="img">
+<title>Native command latency in milliseconds</title>
+<desc>Bars show the median of 30 runs. Dots show p95. Each panel starts at zero.</desc>
+<rect width="1000" height="624" rx="14" fill="#f7f8fb"/>
+<g font-family="system-ui, sans-serif" fill="#1e293b">
+<text x="26" y="40" font-weight="700" font-size="24">Native command latency</text>
+<text x="26" y="66" font-size="15">Median bar and p95 dot in ms · 30 runs · Independent scales from zero</text>
+<g transform="translate(22 88)">
+<rect width="470" height="160" rx="10" fill="white" stroke="#e1e6ed"/>
+<text x="16" y="29" font-size="17" font-weight="600">Book · 24 rooms</text>
+<text x="454" y="29" text-anchor="end" font-size="13">Median / p95</text>
+<text x="15" y="63" font-size="14">Git Inn</text>
+<rect x="98" y="51" width="165.32" height="14" rx="2" fill="#43618c"/>
+<circle cx="272.99" cy="58" r="4" fill="#43618c" stroke="white"/>
+<text x="454" y="63" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">39.55 / 41.86</text>
+<text x="15" y="99" font-size="14">Cinch Inn</text>
+<rect x="98" y="87" width="183.12" height="14" rx="2" fill="#157865"/>
+<circle cx="298.00" cy="94" r="4" fill="#157865" stroke="white"/>
+<text x="454" y="99" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">43.80 / 47.84</text>
+<text x="15" y="135" font-size="14">Blood Inn</text>
+<rect x="98" y="123" width="164.90" height="14" rx="2" fill="#ae3454"/>
+<circle cx="270.20" cy="130" r="4" fill="#ae3454" stroke="white"/>
+<text x="454" y="135" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">39.44 / 41.19</text>
+</g>
+<g transform="translate(507 88)">
+<rect width="470" height="160" rx="10" fill="white" stroke="#e1e6ed"/>
+<text x="16" y="29" font-size="17" font-weight="600">Leave · 24 rooms</text>
+<text x="454" y="29" text-anchor="end" font-size="13">Median / p95</text>
+<text x="15" y="63" font-size="14">Git Inn</text>
+<rect x="98" y="51" width="188.60" height="14" rx="2" fill="#43618c"/>
+<circle cx="298.00" cy="58" r="4" fill="#43618c" stroke="white"/>
+<text x="454" y="63" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">31.67 / 33.58</text>
+<text x="15" y="99" font-size="14">Cinch Inn</text>
+<rect x="98" y="87" width="159.17" height="14" rx="2" fill="#157865"/>
+<circle cx="268.38" cy="94" r="4" fill="#157865" stroke="white"/>
+<text x="454" y="99" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">26.73 / 28.61</text>
+<text x="15" y="135" font-size="14">Blood Inn</text>
+<rect x="98" y="123" width="145.35" height="14" rx="2" fill="#ae3454"/>
+<circle cx="252.73" cy="130" r="4" fill="#ae3454" stroke="white"/>
+<text x="454" y="135" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">24.41 / 25.98</text>
+</g>
+<g transform="translate(22 262)">
+<rect width="470" height="160" rx="10" fill="white" stroke="#e1e6ed"/>
+<text x="16" y="29" font-size="17" font-weight="600">Full status · 24 rooms</text>
+<text x="454" y="29" text-anchor="end" font-size="13">Median / p95</text>
+<text x="15" y="63" font-size="14">Git Inn</text>
+<rect x="98" y="51" width="135.33" height="14" rx="2" fill="#43618c"/>
+<circle cx="238.16" cy="58" r="4" fill="#43618c" stroke="white"/>
+<text x="454" y="63" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">291.61 / 302.01</text>
+<text x="15" y="99" font-size="14">Cinch Inn</text>
+<rect x="98" y="87" width="192.07" height="14" rx="2" fill="#157865"/>
+<circle cx="298.00" cy="94" r="4" fill="#157865" stroke="white"/>
+<text x="454" y="99" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">413.87 / 430.95</text>
+<text x="15" y="135" font-size="14">Blood Inn</text>
+<rect x="98" y="123" width="165.09" height="14" rx="2" fill="#ae3454"/>
+<circle cx="268.50" cy="130" r="4" fill="#ae3454" stroke="white"/>
+<text x="454" y="135" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">355.73 / 367.39</text>
+</g>
+<g transform="translate(507 262)">
+<rect width="470" height="160" rx="10" fill="white" stroke="#e1e6ed"/>
+<text x="16" y="29" font-size="17" font-weight="600">Fast status · 24 rooms</text>
+<text x="454" y="29" text-anchor="end" font-size="13">Median / p95</text>
+<text x="15" y="63" font-size="14">Git Inn</text>
+<rect x="98" y="51" width="185.58" height="14" rx="2" fill="#43618c"/>
+<circle cx="298.00" cy="58" r="4" fill="#43618c" stroke="white"/>
+<text x="454" y="63" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">7.76 / 8.37</text>
+<text x="15" y="99" font-size="14">Cinch Inn</text>
+<rect x="98" y="87" width="125.03" height="14" rx="2" fill="#157865"/>
+<circle cx="246.37" cy="94" r="4" fill="#157865" stroke="white"/>
+<text x="454" y="99" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">5.23 / 6.21</text>
+<text x="15" y="135" font-size="14">Blood Inn</text>
+<rect x="98" y="123" width="156.01" height="14" rx="2" fill="#ae3454"/>
+<circle cx="263.07" cy="130" r="4" fill="#ae3454" stroke="white"/>
+<text x="454" y="135" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">6.53 / 6.91</text>
+</g>
+<g transform="translate(22 436)">
+<rect width="470" height="160" rx="10" fill="white" stroke="#e1e6ed"/>
+<text x="16" y="29" font-size="17" font-weight="600">Git fetch · 1 room</text>
+<text x="454" y="29" text-anchor="end" font-size="13">Median / p95</text>
+<text x="15" y="63" font-size="14">Git Inn</text>
+<rect x="98" y="51" width="183.95" height="14" rx="2" fill="#43618c"/>
+<circle cx="292.02" cy="58" r="4" fill="#43618c" stroke="white"/>
+<text x="454" y="63" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">11.22 / 11.83</text>
+<text x="15" y="99" font-size="14">Cinch Inn</text>
+<rect x="98" y="87" width="186.02" height="14" rx="2" fill="#157865"/>
+<circle cx="298.00" cy="94" r="4" fill="#157865" stroke="white"/>
+<text x="454" y="99" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">11.35 / 12.20</text>
+<text x="15" y="135" font-size="14">Blood Inn</text>
+<rect x="98" y="123" width="185.33" height="14" rx="2" fill="#ae3454"/>
+<circle cx="290.70" cy="130" r="4" fill="#ae3454" stroke="white"/>
+<text x="454" y="135" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">11.30 / 11.75</text>
+</g>
+<g transform="translate(507 436)">
+<rect width="470" height="160" rx="10" fill="white" stroke="#e1e6ed"/>
+<text x="16" y="29" font-size="17" font-weight="600">Last-room race · 1 room</text>
+<text x="454" y="29" text-anchor="end" font-size="13">Median / p95</text>
+<text x="15" y="63" font-size="14">Git Inn</text>
+<rect x="98" y="51" width="113.62" height="14" rx="2" fill="#43618c"/>
+<circle cx="216.63" cy="58" r="4" fill="#43618c" stroke="white"/>
+<text x="454" y="63" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">43.67 / 45.60</text>
+<text x="15" y="99" font-size="14">Cinch Inn</text>
+<rect x="98" y="87" width="120.81" height="14" rx="2" fill="#157865"/>
+<circle cx="223.69" cy="94" r="4" fill="#157865" stroke="white"/>
+<text x="454" y="99" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">46.44 / 48.31</text>
+<text x="15" y="135" font-size="14">Blood Inn</text>
+<rect x="98" y="123" width="147.55" height="14" rx="2" fill="#ae3454"/>
+<circle cx="298.00" cy="130" r="4" fill="#ae3454" stroke="white"/>
+<text x="454" y="135" text-anchor="end" font-size="14" style="font-variant-numeric:tabular-nums">56.72 / 76.88</text>
+</g>
+</g>
+</svg>
