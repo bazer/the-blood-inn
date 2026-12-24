@@ -18,6 +18,9 @@ all three clients using the 0.1.0 release candidate.
 [Blood's type and contract checks](docs/probes.md). [Stage 9](docs/refinement.md)
 compares the real reservation functions with an independent finite model
 and checks [whether a saved booking can search again](docs/saved-booking.md).
+[Stage 10](docs/selection-proof.md) proves that the pure selector chooses
+the first ready free room on any finite list for a valid lease, under
+explicit translation and execution assumptions.
 
 **Use trusted, disposable fixtures only.** Keep each real pool under a
 single manager. Back up older fixtures offline before inspection. Even
@@ -119,7 +122,8 @@ gets human-readable summaries and tables by default.
 | Target | Evidence |
 | --- | --- |
 | `make verify` | [43 domain properties](VERIFICATION.md), generated lists, simulated failures, [graphs and recorded histories](docs/models.md), [codec](docs/phase-codec.md) and [domain refinement](docs/refinement.md) |
-| `make formal` | `make verify` plus [compiler probes](docs/probes.md), the [caller check](docs/saved-booking.md) and [deliberate faults](docs/refinement.md#what-breaks) |
+| `make induction` | [Selector certificate](docs/selection-proof.md), symbolic decisions and deliberate faults |
+| `make formal` | `make verify` and `make induction` plus [compiler probes](docs/probes.md), the [caller check](docs/saved-booking.md) and [deliberate faults](docs/refinement.md#what-breaks) |
 | `make safety` | Write failures, stale bindings and completions, Git state, held locks, concurrent requests and pool isolation |
 | `make compare` | [The three clients](docs/recovery.md) in independent pools, lost replies, eight interruption points per client, surviving children and newly captured histories |
 | `make cli` | Multi-room selection, concurrent setup, Python import, isolated transports, terminal views, approval and installation |
@@ -133,6 +137,7 @@ The [domain](src/domain.blood) is pure. The [command layer](src/booking.blood)
 uses typed services for Git, SQLite, time and random IDs. Blood owns the
 queries and state transitions. The native adapters expose
 [SQLite and Linux file operations](src/platform.c) and
-[terminal and time-zone services](src/terminal.c). The tests establish
-finite results under documented assumptions. Use
+[terminal and time-zone services](src/terminal.c). The selection proof
+covers the pure domain function. The CLI's separate SQL scan, locks and
+Git observations remain outside that result. Use
 `TEST_FETCH_DEADLINE=1 make test` to include the two-minute timeout case.
