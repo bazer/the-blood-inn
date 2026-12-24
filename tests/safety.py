@@ -1,6 +1,7 @@
 """Blood-specific checks in private pools. No development pool is opened."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from copy import copy
 import fcntl
 import json
 from pathlib import Path
@@ -22,6 +23,28 @@ class Safety(unittest.TestCase):
     def instrument(self):
         sp.run(["cc", "-Wall", "-Werror", "-fPIC", "-shared", BASE / "tests/pause.c",
                 "-o", self.x.hook, "-ldl", "-lsqlite3"], check=True)
+
+    def test_duplicate_stored_event(self):
+        x = self.x
+        rid = x.call("book", "alice")["reservation_id"]
+        duplicate = copy(x)
+        duplicate.db = x.root / "duplicate.db"
+        with closing(sqlite3.connect(x.db)) as source, closing(sqlite3.connect(duplicate.db)) as db:
+            source.backup(db)
+            duplicate.check("claimed", CLAIM, rid)
+            # Let SQLite assign a fresh sequence to an otherwise identical completion.
+            db.execute("""
+                INSERT INTO events(at,kind,checkout,reservation_id,owner,task,operation,error,
+                                   head,source_id,source_json)
+                SELECT at,kind,checkout,reservation_id,owner,task,operation,error,
+                       head,source_id,source_json FROM events WHERE kind='claimed'
+            """)
+            db.commit()
+        self.assertEqual(duplicate.sql("SELECT sequence,kind FROM events ORDER BY sequence"),
+                         [(1, "claim_started"), (2, "claimed"), (3, "claimed")])
+        with self.assertRaisesRegex(AssertionError, "^duplicate stored completion event$"):
+            duplicate.check("claimed", CLAIM, rid)
+        x.check("claimed", CLAIM, rid)
 
     def test_event_rollback(self):
         x = self.x

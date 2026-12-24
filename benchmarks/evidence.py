@@ -8,7 +8,8 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = ("Blood application", "Native adapters", "Models", "General proofs",
           "Tests", "Tooling", "Completions")
-MODELS = {"src/models_tests.blood", "src/history_tests.blood", "src/refinement_tests.blood"}
+MODELS = {"src/models_tests.blood", "src/history_tests.blood", "src/refinement_tests.blood",
+          "src/rebooking_tests.blood"}
 PROOFS = {"proofs/certificate.blood", "proofs/Selection.lean"}
 SUFFIXES = {".blood", ".lean", ".c", ".h", ".py", ".sh", ".bash", ".zsh", ".fish"}
 
