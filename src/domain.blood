@@ -1,0 +1,216 @@
+namespace inn
+
+@derive(Copy, Eq)
+pub enum Phase { Free, Claiming, Claimed, Releasing, BlockedClaim, BlockedRelease }
+
+pub fn state_name(phase: Phase) -> str {
+    match phase {
+        .Free => "free",
+        .Claiming => "claiming",
+        .Claimed => "claimed",
+        .Releasing => "releasing",
+        .BlockedClaim | .BlockedRelease => "blocked",
+    }
+}
+
+pub fn operation(phase: Phase) -> str {
+    match phase {
+        .Free | .Claimed => "",
+        .Claiming | .BlockedClaim => "claim",
+        .Releasing | .BlockedRelease => "release",
+    }
+}
+
+pub fn decode_phase(state: str, op: str) -> Option<Phase> {
+    for p in [Phase.Free, Phase.Claiming, Phase.Claimed, Phase.Releasing, Phase.BlockedClaim, Phase.BlockedRelease] {
+        if state_name(p) == state && operation(p) == op { return .Some(p) }
+    }
+    .None
+}
+
+@derive(Eq)
+pub struct Lease { id: str, owner: str, token: str, task: str }
+
+@derive(Eq)
+pub struct Room { phase: Phase, lease: Lease, started: u64, updated: u64 }
+
+pub fn free_room() -> Room {
+    Room { phase: .Free, lease: Lease { id: "", owner: "", token: "", task: "" }, started: 0, updated: 0 }
+}
+
+@derive(Copy, Eq)
+pub enum Action {
+    Heartbeat,
+    Release,
+    Resume { ready: bool },
+    Finish { releasing: bool, success: bool },
+}
+
+@derive(Copy, Eq)
+pub enum Event {
+    None, ClaimStarted, ClaimResumed, ClaimFinished, HeartbeatRecorded,
+    ReleaseStarted, Released, ClaimFailed, ReleaseFailed,
+}
+
+@derive(Copy, Eq)
+pub enum Reason { Ok, InvalidLease, Reserved, NotReady, NotOwner, CannotResume, UnexpectedResult }
+
+@derive(Eq)
+pub struct Decision { next: Room, event: Event, reason: Reason }
+
+priv fn reject(room: Room, reason: Reason) -> Decision {
+    Decision { next: room.clone(), event: .None, reason }
+}
+
+priv fn transition(room: Room, phase: Phase, event: Event, now: u64) -> Decision {
+    let next = Room { phase, lease: room.lease.clone(), started: room.started, updated: now }
+    Decision { next, event, reason: .Ok }
+}
+
+pub fn start_claim(room: Room, lease: Lease, ready: bool, now: u64) -> Decision {
+    if room.phase != Phase.Free { return reject(room, .Reserved) }
+    if lease.id.trim() == "" || lease.owner.trim() == "" || lease.token.trim() == "" || lease.task.trim() == "" {
+        return reject(room, .InvalidLease)
+    }
+    if !ready { return reject(room, .NotReady) }
+    let next = Room { phase: .Claiming, lease: lease.clone(), started: now, updated: now }
+    Decision { next, event: .ClaimStarted, reason: .Ok }
+}
+
+pub fn act(room: Room, lease: Lease, action: Action, now: u64) -> Decision {
+    if room.phase == Phase.Free || room.lease.owner != lease.owner || room.lease.token != lease.token || room.lease.id != lease.id {
+        return reject(room, .NotOwner)
+    }
+    match action {
+        .Heartbeat => transition(room, room.phase, .HeartbeatRecorded, now),
+        .Release => transition(room, .Releasing, .ReleaseStarted, now),
+        .Resume { ready } => {
+            if room.lease.task != lease.task || !(room.phase is .Claiming | .BlockedClaim) {
+                return reject(room, .CannotResume)
+            }
+            if !ready { return reject(room, .NotReady) }
+            transition(room, .Claiming, .ClaimResumed, now)
+        },
+        .Finish { releasing, success } => {
+            let pending = if releasing { Phase.Releasing } else { Phase.Claiming }
+            if room.phase != pending { return reject(room, .UnexpectedResult) }
+            if !success {
+                if releasing { return transition(room, .BlockedRelease, .ReleaseFailed, now) }
+                return transition(room, .BlockedClaim, .ClaimFailed, now)
+            }
+            if releasing { return Decision { next: free_room(), event: .Released, reason: .Ok } }
+            transition(room, .Claimed, .ClaimFinished, now)
+        },
+    }
+}
+
+@derive(Eq)
+pub struct Binding { pool: str, session: str, room: str, lease: Lease }
+
+@derive(Copy, Eq)
+pub enum Booking { Search, Reuse, Conflict, Denied, Recover }
+
+@derive(Copy, Eq)
+pub enum Command { Resume, Leave, Retry }
+
+@derive(Copy, Eq)
+pub enum Plan { Denied, Refresh, Return, RecoverClaim, RecoverRelease, NeedsRetry, NothingPending }
+
+pub fn same_key(saved: Binding, pool: str, session: str) -> bool {
+    saved.pool == pool && saved.session == session
+}
+
+// The registry must load room by the binding's qualified checkout name.
+pub fn verified(saved: Binding, room: Room, pool: str, session: str) -> bool {
+    same_key(saved, pool, session) && room.phase != Phase.Free && saved.lease == room.lease
+}
+
+priv fn repeat_booking(allowed: bool, identical: bool, phase: Phase) -> Booking {
+    if !allowed || phase == Phase.Free { return .Denied }
+    if !identical { return .Conflict }
+    if phase == Phase.Claimed { return .Reuse }
+    .Recover
+}
+
+pub fn booking(saved: Option<Binding>, room: Room, pool: str, session: str, task: str, matches_repo: bool) -> Booking {
+    let .Some(binding) = saved else { return .Search }
+    repeat_booking(verified(binding, room, pool, session), matches_repo && task == room.lease.task, room.phase)
+}
+
+pub fn plan(saved: Binding, room: Room, pool: str, session: str, command: Command) -> Plan {
+    if !verified(saved, room, pool, session) { return .Denied }
+    if room.phase == Phase.Claimed {
+        return match command {
+            .Resume => .Refresh,
+            .Leave => .Return,
+            .Retry => .NothingPending,
+        }
+    }
+    if command != Command.Retry { return .NeedsRetry }
+    if room.phase is .Claiming | .BlockedClaim { return .RecoverClaim }
+    .RecoverRelease
+}
+
+@derive(Eq)
+pub struct Completion { decision: Decision, binding: Option<Binding> }
+
+pub fn complete(room: Room, saved: Binding, expected: Binding, releasing: bool, success: bool, now: u64) -> Completion {
+    let decision = if saved != expected || !verified(saved, room, expected.pool, expected.session) {
+        reject(room, .NotOwner)
+    } else {
+        act(room, expected.lease, Action.Finish { releasing, success }, now)
+    }
+    let binding: Option<Binding> = if decision.event == Event.Released { .None } else { .Some(saved.clone()) }
+    Completion { decision, binding }
+}
+
+pub struct Candidate { name: str, room: Room, ready: bool }
+
+@derive(Eq)
+pub enum Selection {
+    NoCheckout,
+    Stopped { reason: Reason },
+    Selected { name: str, decision: Decision },
+}
+
+// The caller filters by repository and orders by checkout name.
+pub fn select_room(candidates: [Candidate], lease: Lease, now: u64) -> Selection {
+    for c in candidates {
+        let decision = start_claim(c.room, lease, c.ready, now)
+        match decision.reason {
+            .Reserved | .NotReady => continue,
+            .Ok => return .Selected { name: c.name.clone(), decision },
+            _ => return .Stopped { reason: decision.reason },
+        }
+    }
+    .NoCheckout
+}
+
+// Preserve the first probe's diagnostic. An empty string denotes eligibility.
+pub struct GitSnapshot {
+    branch: str,
+    local_issue: str,
+    tracking_issue: str,
+    head: str,
+    base: str,
+    tip: str,
+    ahead: str,
+    behind: str,
+}
+
+pub fn preflight(snapshot: GitSnapshot, branch: str) -> str {
+    if snapshot.local_issue != "" { return snapshot.local_issue.clone() }
+    if snapshot.tracking_issue != "" { return snapshot.tracking_issue.clone() }
+    if snapshot.branch != branch { return "wrong_branch" }
+    ""
+}
+
+pub fn verify_sync(snapshot: GitSnapshot, branch: str, expected: str) -> str {
+    let issue = preflight(snapshot, branch)
+    if issue != "" { return issue }
+    if snapshot.head != expected || snapshot.base != expected || snapshot.tip != expected ||
+       snapshot.ahead != "0" || snapshot.behind != "0" {
+        return "sync_incomplete"
+    }
+    ""
+}
