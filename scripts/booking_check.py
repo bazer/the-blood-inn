@@ -1,14 +1,11 @@
 """Check the finite helper and the exact saved-binding path in Blood 0.0.22."""
 
-import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-BLOOD = shutil.which(os.environ.get("BLOOD", str(ROOT / ".tools/blood/blood")))
+from blood_query import BLOOD, ROOT, blood
+
 TEST = "domain_no_second_search"
 
 # Compare complete compiler-selected items. Never search for a call in raw
@@ -36,19 +33,6 @@ pub enum Phase { Free, Claiming, Claimed, Releasing, BlockedClaim, BlockedReleas
     repeat_booking(verified(binding, room, pool, session), matches_repo && task == room.lease.task, room.phase)
 }""",
 }
-
-
-def blood(root, *args):
-    result = subprocess.run(
-        [str(Path(BLOOD).absolute()), "--json", *args], cwd=root,
-        env={**os.environ, "BLOOD_NO_VERDICT_CACHE": "1"}, text=True, stdout=subprocess.PIPE,
-    )
-    if result.returncode:
-        raise SystemExit(f"Blood {' '.join(args)} failed\n{result.stdout}")
-    report = json.loads(result.stdout)
-    if report["ok"] is not True:
-        raise SystemExit(result.stdout)
-    return report
 
 
 def check_helper_and_get_caller(root):

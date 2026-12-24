@@ -1,0 +1,14 @@
+namespace proof
+
+priv fn cases() -> [Clause; 4] {
+    [
+        Clause { head: .Occupied, rule: .InductOnTail },
+        Clause { head: .Invalid, rule: .ReturnInvalid },
+        Clause { head: .Unready, rule: .InductOnTail },
+        Clause { head: .Ready, rule: .ReturnHead },
+    ]
+}
+
+pub fn prove() -> Verdict {
+    check(.NoCheckout, cases())
+}

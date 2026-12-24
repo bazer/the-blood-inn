@@ -59,8 +59,11 @@ handoff: build references
 
 storage: schema handoff
 
-.PHONY: formal
-formal: verify
+.PHONY: formal induction
+induction: .tools/blood/blood pkg/verify/package.blood
+	python3 scripts/selection_proof.py
+
+formal: verify induction
 	python3 scripts/probes.py
 	python3 scripts/booking_check.py
 	python3 scripts/mutations.py

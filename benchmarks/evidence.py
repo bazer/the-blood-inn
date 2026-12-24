@@ -9,13 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 GROUPS = ("Blood application", "Native adapters", "Models", "General proofs",
           "Tests", "Tooling", "Completions")
 MODELS = {"src/models_tests.blood", "src/history_tests.blood", "src/refinement_tests.blood"}
-SUFFIXES = {".blood", ".c", ".h", ".py", ".sh", ".bash", ".zsh", ".fish"}
+PROOFS = {"proofs/certificate.blood", "proofs/Selection.lean"}
+SUFFIXES = {".blood", ".lean", ".c", ".h", ".py", ".sh", ".bash", ".zsh", ".fish"}
 
 
 def sources(root):
     yield Path("Makefile")
     yield Path("workspace.blood")
-    for folder in ("src", "tests", "scripts", "benchmarks", "completions", "probes"):
+    for folder in ("src", "tests", "scripts", "benchmarks", "completions", "probes", "proofs"):
         for path in sorted((root / folder).rglob("*")):
             if path.suffix in SUFFIXES and path.is_file() and not path.is_symlink():
                 relative = path.relative_to(root)
@@ -25,6 +26,8 @@ def sources(root):
 
 def classify(path, lines):
     """Return disjoint consecutive spans in file order."""
+    if path.as_posix() in PROOFS:
+        return {"General proofs": len(lines)}
     if path.as_posix() in MODELS:
         for i, line in enumerate(lines):
             if line.startswith('test "'):
